@@ -103,19 +103,26 @@ HIDDEN_KEYS = frozenset({
     "inventory_value", "critical_value", "total_sales", "month_sales", "sales_count",
     "value_by_category", "recent_sales",
     "party_id", "party_code", "party_name",
+    # custom columns: any of them may hold a price ("Vendor Price"), so none reach Floor or Viewer for now
+    "extra",
 })
+
+# The only downloads (non-JSON answers) Floor and Viewer may get; both drop money themselves.
+SAFE_DOWNLOADS = frozenset({"/api/inventory/export", "/api/parts/export"})
 
 
 def hide_money_and_customers(data):
     """A copy of an API answer without money, sales or customer details. A sale's stock movement keeps
-    its quantity (stock went out) but loses its note and reference, which name the customer."""
+    its quantity (stock went out) but shows as a "Dispatch", without the note, reference and sale id that
+    would name the customer or the sale (Aadish, 3 Oct 2026)."""
     if isinstance(data, list):
         return [hide_money_and_customers(x) for x in data]
     if not isinstance(data, dict):
         return data
     out = {k: hide_money_and_customers(v) for k, v in data.items() if k not in HIDDEN_KEYS}
     if data.get("type") == "SALE" or data.get("ref_type") == "SALE":
-        for k in ("note", "reference"):
+        for k, v in (("note", ""), ("reference", ""), ("type", "DISPATCH"), ("type_label", "Dispatch"),
+                     ("ref_type", "DISPATCH"), ("ref_id", None)):
             if k in out:
-                out[k] = ""
+                out[k] = v
     return out

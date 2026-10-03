@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 
 from .. import __version__
 from ..config import settings
-from ..permissions import ANYONE, MASTER_READ, NOT_ALLOWED, PARTIES, SETTINGS, CurrentUser, NotAllowed, current_user
+from ..permissions import (
+    ANYONE, MASTER_READ, NOT_ALLOWED, PARTIES, SETTINGS, CurrentUser, NotAllowed, current_user, sees_money,
+)
 from ..database import get_db, get_write_db
 from ..models import Part
 from ..schemas import FieldIn, FieldUpdate
@@ -42,8 +44,11 @@ def meta(db: Session = Depends(get_db)):
 
 
 @router.get("/dashboard", dependencies=[Depends(ANYONE)])
-def get_dashboard(db: Session = Depends(get_db)):
-    return dashboard.build(db)
+def get_dashboard(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+    d = dashboard.build(db)
+    if not sees_money(user):  # "<last movement>-<last sale>": the sale part would show when sales happen
+        d["version"] = d["version"].split("-")[0]
+    return d
 
 
 @router.get("/fields", dependencies=[Depends(ANYONE)])
@@ -52,6 +57,8 @@ def get_fields(entity: str = Query(...), user: CurrentUser = Depends(current_use
     who = {"party": PARTIES, "item_line": MASTER_READ}.get(entity)
     if who is not None and user.role not in who.roles:
         raise NotAllowed(NOT_ALLOWED)
+    if not sees_money(user):  # custom columns may hold prices; Floor and Viewer don't get them (see HIDDEN_KEYS)
+        return []
     return [field_out(f) for f in list_fields(db, entity)]
 
 

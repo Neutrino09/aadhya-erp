@@ -16,6 +16,9 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 - Is a login lasting 14 days without use (30 days at most) right for the floor phones, or should it be shorter?
 - How many people will log in, roughly, and who is the first floor user and accounts user?
 
+## Small, any time
+- Custom columns such as "Drawing No." are hidden from Floor and Viewer for now, in case a column holds a price. Should some columns be shown to the floor? If yes, each column gets a "Floor can see this" switch.
+
 ## Needed before Phase 3 (sales)
 - GST: company GSTIN and state, HSN code for each item, tax rate(s), invoice number format and whether it restarts each financial year, invoice layout and letterhead.
 - Does e-invoicing or an e-way bill apply to this company? Confirm with the accountant before building anything for it.

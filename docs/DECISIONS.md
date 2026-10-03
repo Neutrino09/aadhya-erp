@@ -50,3 +50,5 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - DNS stays at GoDaddy. The only change there is one CNAME record for the subdomain. The domain's email runs on Google Workspace (MX, SPF and DKIM records), and those records must not be touched. Moving the nameservers to DigitalOcean is not needed.
 - HTTPS certificate: issued and renewed by App Platform for free.
 - FORWARDED_ALLOW_IPS="*" on App Platform: its load balancer has no fixed address, and the app can't be reached except through it.
+- Floor and Viewer see a sale's stock movement as "Dispatch", with the quantity and date but no customer, sale number or price (Aadish, 3 Oct 2026).
+- Custom columns (the Columns button) are hidden from Floor and Viewer for now, because any of them could hold a price. That covers the screen, the API and the Part Master export. (Claude Code, after review; see OPEN_QUESTIONS.md.)

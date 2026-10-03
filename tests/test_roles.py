@@ -213,10 +213,13 @@ def test_floor_and_viewer_never_receive_money_sales_or_customers(people, busy_fa
         assert r.status_code == 200 and not set(_walk_keys(r.json())) & HIDDEN_KEYS
 
 
-def test_the_sale_still_shows_as_stock_going_out_for_floor(people, busy_factory):
+def test_the_sale_shows_as_a_dispatch_for_floor(people, busy_factory):
+    """Aadish, 3 Oct 2026: stock going out to a customer shows as "Dispatch", without customer or sale number."""
     moves = people[F].get("/api/inventory/transactions").json()
-    sale_moves = [m for m in moves if m["type"] == "SALE"]
-    assert sale_moves and all(m["note"] == "" and m["reference"] == "" and m["qty"] < 0 for m in sale_moves)
+    assert not [m for m in moves if m["type"] == "SALE"]
+    dispatches = [m for m in moves if m["type"] == "DISPATCH"]
+    assert dispatches and all(m["type_label"] == "Dispatch" and m["note"] == "" and m["reference"] == ""
+                              and m["ref_id"] is None and m["qty"] < 0 for m in dispatches)
 
 
 def test_owner_and_accounts_still_see_money(people, busy_factory):
@@ -326,3 +329,359 @@ def test_a_role_change_applies_at_once(people):
     people[O].put(f"/api/users/{uid}", json={"full_name": "Accounts", "role": "floor", "is_active": True})
     assert a.get("/api/sales").status_code == 403
     assert "rate" not in json.dumps(a.get("/api/inventory").json())
+
+
+# ---------- tester's additions: odd paths, refused writes, role changes ----------
+
+def _no_money(role, where, response):
+    leaked = set(_walk_keys(response.json())) & HIDDEN_KEYS
+    assert not leaked, f"{role} got {leaked} from {where}"
+    for secret in ("Secret Customer", "CUST-SECRET", "PO-SECRET", "SAL-0000", "25382", "37.5"):
+        assert secret not in response.text, f"{role} saw '{secret}' in {where}"
+
+
+def _ledger(owner):
+    return owner.get("/api/inventory/transactions?limit=1000").json()
+
+
+def _stock(owner):
+    return {r["part_id"]: (r["qty_on_hand"], r["min_level"], r["critical_level"], r["rate"])
+            for r in owner.get("/api/inventory?include_inactive=true").json()}
+
+
+def test_floor_stock_in_with_rate_zero_is_refused_but_an_empty_rate_is_fine(people, busy_factory):
+    f, pid = people[F], busy_factory["part_id"]
+    before = len(_ledger(people[O]))
+    for rate in (0, 0.0, "0"):
+        r = f.post("/api/inventory/receipt", json={"part_id": pid, "qty": 2, "rate": rate})
+        assert r.status_code == 403, (rate, r.status_code, r.text)
+    assert len(_ledger(people[O])) == before  # nothing posted
+    r = f.post("/api/inventory/receipt", json={"part_id": pid, "qty": 2, "rate": None, "reference": "GRN-9"})
+    assert r.status_code == 201, r.text
+    _no_money(F, "receipt answer", r)
+    inv = next(x for x in people[O].get("/api/inventory").json() if x["part_id"] == pid)
+    assert inv["rate"] == 37.5  # Floor's receipt never touches the valuation rate
+    move = _ledger(people[O])[0]
+    assert move["type"] == "RECEIPT" and move["rate"] is None and move["reference"] == "GRN-9"
+
+
+def test_accounts_cannot_use_the_stock_count_import(people, busy_factory):
+    """Accounts may not correct counts or set levels, so the count import (STOCK_COUNT) is refused outright,
+    even as a dry run, and nothing changes."""
+    owner = people[O]
+    part_no = next(r for r in owner.get("/api/inventory").json() if r["part_id"] == busy_factory["part_id"])["part_no"]
+    before, ledger = _stock(owner), len(_ledger(owner))
+    for sheet in (_count_sheet([(part_no, 999, 1, 50, 10)]),
+                  _count_sheet([(part_no, None, None, 50, 10)]),
+                  _count_sheet([(part_no, 999)], header=("Part No.", "Counted Qty"))):
+        for dry in ("true", "false"):
+            r = people[A].post(f"/api/inventory/import?dry_run={dry}", files={"file": ("count.xlsx", sheet)})
+            assert r.status_code == 403, r.text
+    assert _stock(owner) == before and len(_ledger(owner)) == ledger
+
+
+def test_viewer_is_refused_every_write_even_with_a_valid_request(people, busy_factory):
+    owner, v = people[O], people[V]
+    pid, item_id, set_id = busy_factory["part_id"], busy_factory["item_id"], busy_factory["set_id"]
+    part = owner.get(f"/api/parts/{pid}").json()
+    part_body = {k: part[k] for k in ("part_no", "part_name", "description", "category", "unit", "status", "extra")}
+    sheet = _count_sheet([(part["part_no"], 1)], header=("Part No.", "Counted Qty"))
+    before, ledger = _stock(owner), len(_ledger(owner))
+    parts_before = owner.get("/api/parts").json()
+    attempts = [
+        ("POST", "/api/inventory/receipt", {"part_id": pid, "qty": 5}),
+        ("POST", "/api/inventory/adjust", {"part_id": pid, "counted_qty": 0, "reason": "count"}),
+        ("PUT", f"/api/inventory/{pid}/settings", {"min_level": 1}),
+        ("POST", "/api/production/check", {"item_id": item_id, "qty": 1}),
+        ("POST", "/api/production", {"item_id": item_id, "qty": 1}),
+        ("POST", f"/api/sets/{set_id}/check", {"count": 1}),
+        ("POST", f"/api/sets/{set_id}/record", {"count": 1}),
+        ("POST", "/api/sales", {"party_id": busy_factory["party"]["id"], "part_id": pid, "qty": 1, "rate": 1}),
+        ("POST", "/api/parts", {**part_body, "part_no": "VIEWER-1"}),
+        ("PUT", f"/api/parts/{pid}", {**part_body, "part_name": "renamed by viewer"}),
+        ("POST", f"/api/parts/{pid}/status", {"status": "Inactive"}),
+        ("DELETE", f"/api/parts/{pid}", None),
+        ("POST", "/api/fields", {"entity": "part", "label": "Viewer column", "type": "text"}),
+        ("POST", f"/api/sets/{set_id}/status", {"status": "Inactive"}),
+        ("POST", "/api/users", {"username": "sneaky", "full_name": "S", "role": "owner", "password": "a-long-password-1"}),
+    ]
+    for method, path, body in attempts:
+        r = v.request(method, path, json=body)
+        assert r.status_code == 403, f"viewer {method} {path}: {r.status_code} {r.text}"
+    for path in ("/api/inventory/import?dry_run=false", "/api/parts/import?dry_run=false"):
+        assert v.post(path, files={"file": ("x.xlsx", sheet)}).status_code == 403
+    assert _stock(owner) == before and len(_ledger(owner)) == ledger
+    assert owner.get("/api/parts").json() == parts_before
+    assert all(s["status"] == "Active" for s in owner.get("/api/sets").json() if s["id"] == set_id)
+
+
+def test_insufficient_stock_answer_to_floor_has_no_money_and_uses_no_number(people, busy_factory):
+    f, owner = people[F], people[O]
+    last = owner.get("/api/production").json()[0]["number"]
+    ledger = len(_ledger(owner))
+    r = f.post("/api/production", json={"item_id": busy_factory["item_id"], "qty": 100000})
+    assert r.status_code == 409 and r.json()["detail"] == "Insufficient Stock"
+    assert r.json()["shortages"] and all("short_by" in s for s in r.json()["shortages"])
+    _no_money(F, "409 production", r)
+    r = f.post(f"/api/sets/{busy_factory['set_id']}/record", json={"count": 100000})
+    assert r.status_code == 409 and r.json()["detail"] == "Insufficient Stock"
+    _no_money(F, "409 set record", r)
+    assert len(_ledger(owner)) == ledger
+    # the next real production takes the very next number
+    ok = f.post("/api/production", json={"item_id": busy_factory["item_id"], "qty": 1})
+    assert ok.status_code == 201, ok.text
+    _no_money(F, "production answer", ok)
+    assert int(ok.json()["number"].split("-")[1]) == int(last.split("-")[1]) + 1
+
+
+@pytest.mark.parametrize("role", [F, V])
+def test_error_answers_carry_no_money(people, busy_factory, role):
+    c = people[role]
+    r = c.post("/api/inventory/receipt" if role == F else "/api/auth/password", json={"part_id": "x", "qty": -1})
+    assert r.status_code == 422
+    _no_money(role, "422", r)
+    r = c.get("/api/parts/999999")
+    assert r.status_code == 404
+    _no_money(role, "404", r)
+
+
+def test_set_check_and_record_answers_to_floor_have_no_money(people, busy_factory):
+    f, owner, set_id = people[F], people[O], busy_factory["set_id"]
+    r = f.post(f"/api/sets/{set_id}/check", json={"count": 1})
+    assert r.status_code == 200, r.text
+    _no_money(F, "set check", r)
+    # give the set enough stock, then record it as Floor
+    for row in r.json()["rows"]:
+        owner.post("/api/inventory/receipt", json={"part_id": row["part_id"], "qty": row["required"] + 1, "rate": 37.5})
+    r = f.post(f"/api/sets/{set_id}/record", json={"count": 1, "note": "shift A"})
+    assert r.status_code == 201, r.text
+    _no_money(F, "set record", r)
+    for order in owner.get("/api/production").json()[:2]:
+        _no_money(F, "production detail", f.get(f"/api/production/{order['id']}"))
+
+
+@pytest.mark.parametrize("role", [F, V])
+def test_the_sold_item_part_hides_the_sale_from_floor_and_viewer(people, busy_factory, role):
+    """The crawl above opens a component; the item that was actually sold (LH) carries the SALE movement."""
+    owner = people[O]
+    lh_part = next(i for i in owner.get("/api/items").json() if i["id"] == busy_factory["item_id"])["part_id"]
+    for path in (f"/api/parts/{lh_part}", f"/api/inventory/transactions?part_id={lh_part}", "/api/dashboard",
+                 "/api/inventory/transactions?limit=1000", "/api/parts", "/api/inventory?include_inactive=true"):
+        r = people[role].get(path)
+        assert r.status_code == 200
+        _no_money(role, path, r)
+    # Aadish: for Floor and Viewer a sale's movement shows as a "Dispatch" without note, reference or sale id
+    for path in (f"/api/parts/{lh_part}", "/api/dashboard"):
+        body = people[role].get(path).json()
+        moves = body["transactions"] if "transactions" in body else body["recent_transactions"]
+        assert not [m for m in moves if m["type"] == "SALE"], f"{role} sees a SALE movement in {path}"
+        out = [m for m in moves if m["type"] == "DISPATCH"]
+        assert out and out[0]["qty"] == -1 and out[0]["reference"] == "", (path, out)
+        assert out[0].get("note", "") == "" and out[0].get("ref_id") is None
+        assert out[0].get("type_label", "Dispatch") == "Dispatch"
+    ledger = people[role].get(f"/api/inventory/transactions?part_id={lh_part}").json()
+    out = [m for m in ledger if m["type"] == "DISPATCH"]
+    assert out and all(m["ref_type"] == "DISPATCH" and m["ref_id"] is None and m["note"] == "" for m in out)
+    assert not any("SAL" in str(m) for m in ledger)
+    # the owner still sees who bought it
+    owner_moves = owner.get(f"/api/parts/{lh_part}").json()["transactions"]
+    assert any(m["note"].startswith("Secret Customer") for m in owner_moves)
+
+
+@pytest.mark.parametrize("role", [F, V])
+def test_dashboard_version_does_not_count_sales_for_floor_and_viewer(people, busy_factory, role):
+    """sales_count is hidden from Floor and Viewer, but 'version' is '<last stock movement id>-<last sale id>',
+    and a sale id is the count of sales. Make two more sales and the number follows them."""
+    owner = people[O]
+    lh_part = next(i for i in owner.get("/api/items").json() if i["id"] == busy_factory["item_id"])["part_id"]
+    owner.post("/api/production", json={"item_id": busy_factory["item_id"], "qty": 2})
+    for _ in range(2):
+        assert owner.post("/api/sales", json={"party_id": busy_factory["party"]["id"], "part_id": lh_part,
+                                              "qty": 1, "rate": 10}).status_code == 201
+    sales_count = owner.get("/api/dashboard").json()["kpis"]["sales_count"]
+    assert sales_count == 3
+    version = people[role].get("/api/dashboard").json()["version"]
+    assert not version.endswith(f"-{sales_count}"), f"{role} can read the number of sales from version={version!r}"
+
+
+def _add_custom_column(owner, entity, label, field_type="number"):
+    r = owner.post("/api/fields", json={"entity": entity, "label": label, "type": field_type})
+    assert r.status_code == 201, r.text
+    return r.json()["key"]
+
+
+def _set_part_extra(owner, pid, extra):
+    part = owner.get(f"/api/parts/{pid}").json()
+    body = {k: part[k] for k in ("part_no", "part_name", "description", "category", "unit", "status")}
+    r = owner.put(f"/api/parts/{pid}", json={**body, "extra": extra})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("role", [F, V])
+def test_part_export_drops_a_custom_column_the_json_answer_hides(people, busy_factory, role):
+    """A Part Master column called 'Rate' gets the key 'rate', which every JSON answer to Floor and Viewer
+    drops. The Part Master Excel export must not hand them the same figure."""
+    owner = people[O]
+    key = _add_custom_column(owner, "part", "Rate")
+    _set_part_extra(owner, busy_factory["part_id"], {key: 4321.5})
+    assert "4321.5" not in people[role].get(f"/api/parts/{busy_factory['part_id']}").text  # JSON: hidden
+    r = people[role].get("/api/parts/export")
+    assert r.status_code == 200
+    ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+    cells = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+    assert "Rate" not in cells and "4321.5" not in cells, f"{role} gets the Rate column in the Part Master export"
+
+
+@pytest.mark.parametrize("role", [F, V])
+def test_custom_columns_never_reach_floor_and_viewer(people, busy_factory, role):
+    """Any custom column may hold a price ('Purchase Price', 'Vendor Price'), so Floor and Viewer get none:
+    not in parts, items or the Part Master export, and /api/fields lists none for them."""
+    owner = people[O]
+    key = _add_custom_column(owner, "part", "Purchase Price")
+    text_key = _add_custom_column(owner, "part", "Drawing Ref", "text")
+    _set_part_extra(owner, busy_factory["part_id"], {key: 4321.5, text_key: "DRG-SECRET"})
+    line_key = _add_custom_column(owner, "item_line", "Vendor Price")
+    item = owner.get(f"/api/items/{busy_factory['item_id']}").json()
+    line = item["lines"][0]
+    body = {k: line[k] for k in ("sr_no", "part_id", "component_name", "material", "qty", "rate", "remark")}
+    r = owner.put(f"/api/items/{item['id']}/lines/{line['id']}", json={**body, "extra": {line_key: 8765.25}})
+    assert r.status_code == 200, r.text
+    assert "4321.5" in owner.get(f"/api/parts/{busy_factory['part_id']}").text  # the owner still has them
+    c = people[role]
+    paths = [f"/api/parts/{busy_factory['part_id']}", "/api/parts"]
+    if role == F:
+        paths += [f"/api/items/{item['id']}", "/api/items"]
+    for path in paths:
+        r = c.get(path)
+        assert r.status_code == 200
+        assert "extra" not in set(_walk_keys(r.json())), f"{role} got custom columns from {path}"
+        for secret in ("4321.5", "8765.25", "DRG-SECRET"):
+            assert secret not in r.text, f"{role} saw {secret} in {path}"
+    for entity in ("part",) + (("item_line",) if role == F else ()):
+        r = c.get(f"/api/fields?entity={entity}")
+        assert r.status_code == 200 and r.json() == [], (entity, r.text)
+    ws = openpyxl.load_workbook(io.BytesIO(c.get("/api/parts/export").content)).active
+    cells = [str(x.value) for row in ws.iter_rows() for x in row if x.value is not None]
+    assert not {"Purchase Price", "Drawing Ref", "4321.5", "DRG-SECRET"} & set(cells)
+    owner_cells = [str(x.value) for row in openpyxl.load_workbook(
+        io.BytesIO(owner.get("/api/parts/export").content)).active.iter_rows() for x in row]
+    assert "Purchase Price" in owner_cells and "4321.5" in owner_cells
+
+
+@pytest.mark.parametrize("role", [F, V])
+def test_other_downloads_are_refused_to_floor_and_viewer(people, busy_factory, role):
+    """Fail closed: only the inventory and Part Master exports are downloads for Floor and Viewer."""
+    c = people[role]
+    assert c.get("/api/inventory/export").status_code == 200
+    assert c.get("/api/parts/export").status_code == 200
+    for path in (f"/api/items/{busy_factory['item_id']}/export", "/api/parties/export"):
+        assert c.get(path).status_code == 403, path
+
+
+def test_floor_import_answer_has_no_money_and_a_rate_column_changes_nothing(people, busy_factory):
+    owner, f = people[O], people[F]
+    part_no = next(r for r in owner.get("/api/inventory").json() if r["part_id"] == busy_factory["part_id"])["part_no"]
+    before, ledger = _stock(owner), len(_ledger(owner))
+    stored = next(r for r in owner.get("/api/inventory").json() if r["part_id"] == busy_factory["part_id"])
+    for sheet in (_count_sheet([(part_no, 7, 0, None, None)]),
+                  _count_sheet([(part_no, 7, None, stored["min_level"] + 5, None)]),
+                  _count_sheet([(part_no, None, None, None, stored["critical_level"] + 1)])):
+        r = f.post("/api/inventory/import?dry_run=false", files={"file": ("count.xlsx", sheet)})
+        assert r.status_code == 200 and r.json()["error_count"] == 1, r.text
+        _no_money(F, "import answer", r)
+    assert _stock(owner) == before and len(_ledger(owner)) == ledger
+    # an empty Rate column in Floor's sheet is fine
+    r = f.post("/api/inventory/import?dry_run=false", files={"file": ("count.xlsx", _count_sheet([(part_no, 7, None, None, None)]))})
+    assert r.status_code == 200 and r.json()["error_count"] == 0 and r.json()["adjusted"] == 1, r.text
+    assert _stock(owner)[busy_factory["part_id"]][3] == 37.5
+
+
+def test_role_changes_mid_session_both_ways(people, busy_factory):
+    owner, f = people[O], people[F]
+    users = {u["username"]: u["id"] for u in owner.get("/api/users").json()}
+    # Floor promoted to Accounts: rates appear on the very next request, sales open up
+    assert "rate" not in f.get("/api/inventory").json()[0]
+    owner.put(f"/api/users/{users[F]}", json={"full_name": "Floor", "role": "accounts", "is_active": True})
+    assert "rate" in f.get("/api/inventory").json()[0]
+    assert f.get("/api/sales").status_code == 200
+    assert f.post("/api/inventory/adjust", json={"part_id": busy_factory["part_id"], "counted_qty": 1,
+                                                 "reason": "x"}).status_code == 403
+    # Accounts demoted to Viewer: an open Stock In form is refused, nothing posted
+    ledger = len(_ledger(owner))
+    owner.put(f"/api/users/{users[A]}", json={"full_name": "Accounts", "role": "viewer", "is_active": True})
+    assert people[A].post("/api/inventory/receipt", json={"part_id": busy_factory["part_id"], "qty": 1, "rate": 5}).status_code == 403
+    assert len(_ledger(owner)) == ledger
+    assert "rate" not in people[A].get("/api/inventory").json()[0]
+    # switched off: logged out at once
+    owner.put(f"/api/users/{users[V]}", json={"full_name": "Viewer", "role": "viewer", "is_active": False})
+    assert people[V].get("/api/dashboard").status_code == 401
+
+
+def test_a_second_owner_demoted_loses_owner_routes_at_once(people):
+    owner = people[O]
+    add_user("owner2", "owner")
+    o2 = client_as("owner2")
+    assert o2.get("/api/users").status_code == 200
+    uid = next(u["id"] for u in owner.get("/api/users").json() if u["username"] == "owner2")
+    assert owner.put(f"/api/users/{uid}", json={"full_name": "Owner2", "role": "floor", "is_active": True}).status_code == 200
+    assert o2.get("/api/users").status_code == 403
+    assert o2.get("/api/openapi.json").status_code == 403
+    assert o2.post("/api/fields", json={"entity": "part", "label": "X", "type": "text"}).status_code == 403
+
+
+def test_floor_count_round_trip_export_fill_on_hand_import(people, busy_factory):
+    """Floor exports the inventory sheet, writes the counted figures in 'On Hand' and imports it back.
+    The levels in the sheet are the stored ones, so they are ignored; only quantities change."""
+    owner, f = people[O], people[F]
+    pid = busy_factory["part_id"]
+    owner.put(f"/api/inventory/{pid}/settings", json={"min_level": 6, "critical_level": 2})
+    before = _stock(owner)
+    wb = openpyxl.load_workbook(io.BytesIO(f.get("/api/inventory/export").content))
+    ws = wb.active
+    rows = list(ws.iter_rows())
+    head_idx = next(i for i, row in enumerate(rows) if any(c.value == "Part No." for c in row))
+    header = [c.value for c in rows[head_idx]]
+    assert "Rate" not in header and "Value" not in header
+    col_no, col_qty = header.index("Part No."), header.index("On Hand")
+    part_no = next(r for r in owner.get("/api/inventory").json() if r["part_id"] == pid)["part_no"]
+    target = next(row for row in rows[head_idx + 1:] if row[col_no].value == part_no)
+    target[col_qty].value = 3
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = f.post("/api/inventory/import?dry_run=true", files={"file": ("inventory.xlsx", buf.getvalue())})
+    assert r.status_code == 200 and r.json()["error_count"] == 0, r.text
+    assert _stock(owner) == before  # a dry run changes nothing
+    r = f.post("/api/inventory/import?dry_run=false", files={"file": ("inventory.xlsx", buf.getvalue())})
+    assert r.status_code == 200 and r.json()["error_count"] == 0, r.text
+    assert r.json()["adjusted"] == 1 and r.json()["settings_updated"] == 0
+    _no_money(F, "import answer", r)
+    after = _stock(owner)
+    assert after[pid] == (3, 6, 2, 37.5)
+    assert {k: v for k, v in after.items() if k != pid} == {k: v for k, v in before.items() if k != pid}
+    move = _ledger(owner)[0]
+    assert move["type"] == "ADJUSTMENT" and move["part_id"] == pid and move["balance_after"] == 3
+
+
+def test_floor_cannot_reimport_the_owners_export_with_rates(people, busy_factory):
+    owner, f = people[O], people[F]
+    before, ledger = _stock(owner), len(_ledger(owner))
+    content = owner.get("/api/inventory/export").content
+    r = f.post("/api/inventory/import?dry_run=false", files={"file": ("inventory.xlsx", content)})
+    assert r.status_code == 200 and r.json()["error_count"] >= 1, r.text
+    assert any("Rate" in e["message"] for e in r.json()["errors"])
+    assert _stock(owner) == before and len(_ledger(owner)) == ledger
+
+
+def test_accounts_rate_save_never_rewrites_the_levels(people, busy_factory):
+    """Accounts sends the levels back unchanged with the rate; they are not written, so a level the owner
+    changed in between stays."""
+    owner, a, pid = people[O], people[A], busy_factory["part_id"]
+    seen = next(r for r in a.get("/api/inventory").json() if r["part_id"] == pid)
+    assert owner.put(f"/api/inventory/{pid}/settings", json={"min_level": 9, "critical_level": 4}).status_code == 200
+    # Accounts' stale form: the old levels now differ from the stored ones, so it is refused
+    r = a.put(f"/api/inventory/{pid}/settings", json={"min_level": seen["min_level"], "critical_level": seen["critical_level"], "rate": 50})
+    assert r.status_code == 403
+    r = a.put(f"/api/inventory/{pid}/settings", json={"min_level": 9, "critical_level": 4.00001, "rate": 50})
+    assert r.status_code == 200, r.text
+    assert _stock(owner)[pid][1:] == (9, 4, 50)
+    assert a.put(f"/api/inventory/{pid}/settings", json={"critical_level": 0, "rate": 50}).status_code == 403

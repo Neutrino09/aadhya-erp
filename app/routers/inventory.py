@@ -91,13 +91,15 @@ def adjust_stock(body: AdjustIn, db: Session = Depends(get_write_db)):
 
 @router.put("/{part_id}/settings", dependencies=[Depends(STOCK_SETTINGS)])
 def set_levels(part_id: int, body: LevelsIn, user: CurrentUser = Depends(current_user), db: Session = Depends(get_write_db)):
-    if user.role != OWNER:  # Accounts: the rate only
-        current = db.get(Inventory, part_id)
+    min_level, critical_level = body.min_level, body.critical_level
+    if user.role != OWNER:  # Accounts: the rate only. Levels sent back unchanged with the form are fine,
+        current = db.get(Inventory, part_id)  # but are never written (so a level the owner just saved stays)
         for name in ("min_level", "critical_level"):
             given = getattr(body, name)
             if given is not None and q4(given) != q4(getattr(current, name, 0) if current else 0):
                 raise NotAllowed("Only the owner can change the low and critical levels.")
-    stock.set_levels(db, part_id=part_id, min_level=body.min_level, critical_level=body.critical_level, rate=body.rate)
+        min_level = critical_level = None
+    stock.set_levels(db, part_id=part_id, min_level=min_level, critical_level=critical_level, rate=body.rate)
     db.commit()
     return _row(db, part_id)
 
@@ -131,7 +133,7 @@ def export_inventory(user: CurrentUser = Depends(current_user), db: Session = De
         ])
     total_row = ["", "Total stock value", "", "", "", "", "", "", round(total, 2), "", ""]
     if not sees_money(user):  # Floor and Viewer: quantities only
-        money = {7, 8}  # Rate, Value
+        money = {i for i, h in enumerate(headers) if h[0] in ("Rate", "Value")}
         headers = [h for i, h in enumerate(headers) if i not in money]
         data = [[v for i, v in enumerate(r) if i not in money] for r in data]
         total_row = None
@@ -169,8 +171,17 @@ async def import_stock_count(
             rate = number(rec.get("rate"), "Rate")
             min_level = number(rec.get("min_level"), "Low Level")
             critical_level = number(rec.get("critical_level"), "Critical Level")
-            if user.role == FLOOR and any(v is not None for v in (rate, min_level, critical_level)):
-                raise Invalid(f"{part_no}: leave Rate, Low Level and Critical Level empty. Floor imports counted quantities only")
+            if user.role == FLOOR:
+                # Floor imports counted quantities only. Levels left as they are (e.g. in a re-imported
+                # export) are ignored; a changed level or any rate is refused.
+                current = db.get(Inventory, part.id)
+                for label, value, stored in (("Low Level", min_level, current.min_level if current else 0),
+                                             ("Critical Level", critical_level, current.critical_level if current else 0)):
+                    if value is not None and q4(value) != q4(stored):
+                        raise Invalid(f"{part_no}: {label} can only be changed by the owner. Floor imports counted quantities only")
+                if rate is not None:
+                    raise Invalid(f"{part_no}: leave Rate empty. Floor imports counted quantities only")
+                min_level = critical_level = None
             for label, value in (("Counted Qty", counted), ("Rate", rate), ("Low Level", min_level),
                                  ("Critical Level", critical_level)):
                 if value is not None and value < 0:

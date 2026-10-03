@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -20,7 +20,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from . import __version__, auth, database, migrate, seed
 from .config import WEB_DIR, settings
 from .models import OWNER
-from .permissions import NOT_ALLOWED, CurrentUser, hide_money_and_customers, sees_money
+from .permissions import NOT_ALLOWED, SAFE_DOWNLOADS, CurrentUser, hide_money_and_customers, sees_money
 from .routers import auth as auth_routes
 from .routers import inventory, items, meta, parties, parts, production, sales, sets
 from .schemas import FIELD_LABELS
@@ -99,8 +99,12 @@ async def guard(request: Request, call_next):
         request.state.user = user
     response = await call_next(request)
     user = getattr(request.state, "user", None)
-    if user is not None and not sees_money(user) and response.headers.get("content-type", "").startswith("application/json"):
-        response = await _without_money(response)
+    if user is not None and not sees_money(user):
+        if response.headers.get("content-type", "").startswith("application/json"):
+            response = await _without_money(response)
+        elif response.status_code < 400 and path not in SAFE_DOWNLOADS and response.status_code != 204:
+            # fail closed: a new download (Excel, CSV, PDF) is not for Floor or Viewer until it is checked
+            return _with_headers(JSONResponse({"detail": NOT_ALLOWED}, 403))
     response.headers["Cache-Control"] = "no-store" if is_api else "no-cache"
     _security_headers(response)
     return response
@@ -112,9 +116,12 @@ async def _without_money(response):
     try:
         data = json.loads(body) if body else None
     except ValueError:
-        return Response(body, status_code=response.status_code, headers=dict(response.headers))
-    headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
-    return JSONResponse(hide_money_and_customers(data), status_code=response.status_code, headers=headers)
+        data = None
+    out = JSONResponse(hide_money_and_customers(data), status_code=response.status_code)
+    # keep every header as sent (repeated ones such as Set-Cookie too), except the old length
+    kept = [(k, v) for k, v in response.raw_headers if k.lower() not in (b"content-length", b"content-type")]
+    out.raw_headers = [(k, v) for k, v in out.raw_headers if k.lower() in (b"content-length", b"content-type")] + kept
+    return out
 
 
 def _with_headers(response):

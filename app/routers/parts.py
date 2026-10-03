@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..permissions import ANYONE, MASTER_WRITE
+from ..permissions import ANYONE, MASTER_WRITE, CurrentUser, current_user, sees_money
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Inventory, Item, ItemLine, Part, StockTransaction
 from ..schemas import PartIn, StatusIn
@@ -55,8 +55,9 @@ def create_part(body: PartIn, db: Session = Depends(get_write_db)):
 
 
 @router.get("/export", dependencies=[Depends(ANYONE)])
-def export_parts(db: Session = Depends(get_db)):
-    fields = list_fields(db, "part", active_only=True)
+def export_parts(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+    # custom columns may hold prices: not for Floor and Viewer (see permissions.HIDDEN_KEYS)
+    fields = list_fields(db, "part", active_only=True) if sees_money(user) else []
     headers = [
         ("Part No.", 18, "text"),
         ("Part Name", 36, "text"),

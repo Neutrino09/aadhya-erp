@@ -139,9 +139,10 @@ async function openLevels(row) {
     const v = form.values();
     dlg.setBusy(true);
     try {
+      // an empty rate box leaves the rate as it is (it doesn't set it to 0)
       const body = levelsLocked
-        ? { rate: v.rate ?? 0 }
-        : { min_level: v.min_level ?? 0, critical_level: v.critical_level ?? 0, rate: v.rate ?? 0 };
+        ? { rate: v.rate }
+        : { min_level: v.min_level ?? 0, critical_level: v.critical_level ?? 0, rate: v.rate };
       await api.put(`/api/inventory/${row.part_id}/settings`, body);
       dlg.close();
       toast(levelsLocked ? `${row.part_no} rate saved` : `${row.part_no} levels saved`);
