@@ -177,7 +177,9 @@ def _replace_pg(url: str, dump: Path) -> None:
             # existed doesn't remove them, and the migration that makes them would then fail at the next start
             functions = [r[0] for r in conn.execute(
                 "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                "WHERE n.nspname = 'public' AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)"
+                "WHERE n.nspname = 'public' AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user) "
+                "AND p.prokind = 'f' "  # plain functions only (not procedures or aggregates)
+                "AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')"  # not an extension's
             )]
             for signature in functions:  # regprocedure text is already a safely quoted name and argument list
                 conn.execute(sql.SQL("DROP FUNCTION IF EXISTS {} CASCADE").format(sql.SQL(signature)))
@@ -290,7 +292,14 @@ def restore(backup_file: Path, url: str | None = None, safety_dir: Path | None =
         aside = _restore_sqlite(backup_file, url)
     else:
         aside = _restore_pg(backup_file, url, safety_dir or DATA_DIR / "backups")
-    _record_restore(url, backup_file, aside)
+    try:
+        _record_restore(url, backup_file, aside)
+    except Exception as exc:  # noqa: BLE001 - the data IS restored; say so plainly, with where the old data is
+        raise SystemExit(
+            f"The backup {backup_file.name} was restored, and the previous data is kept in {aside}.\n"
+            f"But the restore could not be noted in the audit trail ({str(exc).splitlines()[0]}).\n"
+            "Don't run the restore again. Start the app and check it; if it doesn't start, ask for help with this message."
+        ) from None
     return aside
 
 
