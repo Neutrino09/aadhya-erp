@@ -331,16 +331,19 @@ class UserSession(Base):
 
 
 class LoginAttempt(Base):
-    """Every login try, kept a few days, for the wrong-password limit."""
+    """Every login try: failures kept 7 days (wrong-password limit), good logins 30 days (known browsers)."""
 
     __tablename__ = "login_attempts"
     __table_args__ = (
         Index("ix_login_attempts_user_at", "username_key", "at"),
         Index("ix_login_attempts_ip_at", "ip", "at"),
+        Index("ix_login_attempts_user_device", "username_key", "device_hash"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     username_key: Mapped[str] = mapped_column(String(40), nullable=False)
     ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     success: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # SHA-256 of the browser's device cookie, so a browser that logged in before is recognised.
+    device_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

@@ -14,20 +14,27 @@ Wrong passwords (kept in the database, so a restart doesn't reset them), within 
   Someone guessing elsewhere can't lock a person out of their own phone or PC this way.
 - IP_LOCK_AFTER wrong tries from one address across all names: that address waits.
 - NAME_LOCK_AFTER wrong tries for one name from all addresses together: that name waits. This
-  stops guessing spread over many addresses; it needs that many addresses to trigger.
+  stops guessing spread over many addresses. A browser that logged in as that name in the last
+  KNOWN_DEVICE_DAYS (it carries a device cookie) is not stopped by this one, so someone with many
+  addresses can't keep a person out of their own phone or PC.
+IPv6 addresses count per /64 network (one home or one server usually has a whole /64).
 A password reset (owner in the app, or `python -m app.create_owner --reset`) clears the count.
-Each password check costs 32 MB and some CPU, so at most HASH_SLOTS run at the same moment.
+
+Load: a password check costs 32 MB and some CPU. At most LOGIN_SLOTS logins are handled at the
+same moment; one more waits up to LOGIN_WAIT_SECONDS and then gets "the server is busy", so a
+flood of logins can't use up the database connections everyone else needs.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import threading
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -35,12 +42,16 @@ from .models import LoginAttempt, User, UserSession, utcnow
 from .services.common import AppError
 
 COOKIE_NAME = "aadhya_session"
+DEVICE_COOKIE = "aadhya_device"
+KNOWN_DEVICE_DAYS = 30
 
 LOCK_AFTER = 5
 IP_LOCK_AFTER = 30
 NAME_LOCK_AFTER = 50
 LOCK_MINUTES = 15
-ATTEMPTS_KEPT_DAYS = 7
+ATTEMPTS_KEPT_DAYS = 7  # wrong tries; good logins are kept KNOWN_DEVICE_DAYS
+LOGIN_SLOTS = threading.BoundedSemaphore(4)
+LOGIN_WAIT_SECONDS = 2
 TOUCH_EVERY = timedelta(minutes=5)  # how often last_seen_at is written (not on every request)
 
 PASSWORD_MIN = 10
@@ -56,6 +67,10 @@ class LoginFailed(AppError):
 
 
 class TooManyTries(AppError):
+    status_code = 429
+
+
+class ServerBusy(AppError):
     status_code = 429
 
 
@@ -116,6 +131,35 @@ def aware(value: datetime) -> datetime:
 
 # ---------- wrong-password limit ----------
 
+class login_slot:
+    """`with login_slot():` around a whole login, taken before a database connection is opened."""
+
+    def __enter__(self):
+        if not LOGIN_SLOTS.acquire(timeout=LOGIN_WAIT_SECONDS):
+            raise ServerBusy("The server is busy. Try again in a moment.")
+        return self
+
+    def __exit__(self, *exc):
+        LOGIN_SLOTS.release()
+        return False
+
+
+def address_key(ip: str) -> str:
+    """The address the limits count by: IPv4 as it is, IPv6 by its /64 network."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return (ip or "")[:64]
+    if addr.version == 4:
+        return str(addr)
+    if addr.ipv4_mapped:  # ::ffff:203.0.113.5 is the IPv4 address 203.0.113.5
+        return str(addr.ipv4_mapped)
+    return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+
+
+def device_hash(device_token: str | None) -> str | None:
+    return hashlib.sha256(device_token.encode("utf-8")).hexdigest() if device_token else None
+
 def _failures_since(db: Session, since: datetime, **where) -> int:
     query = select(func.count()).select_from(LoginAttempt).where(LoginAttempt.success.is_(False), LoginAttempt.at >= since)
     for column, value in where.items():
@@ -123,10 +167,11 @@ def _failures_since(db: Session, since: datetime, **where) -> int:
     return db.execute(query).scalar_one()
 
 
-def _last_success(db: Session, username_key: str) -> datetime | None:
-    last = db.execute(
-        select(func.max(LoginAttempt.at)).where(LoginAttempt.username_key == username_key, LoginAttempt.success.is_(True))
-    ).scalar_one()
+def _last_success(db: Session, username_key: str, **where) -> datetime | None:
+    query = select(func.max(LoginAttempt.at)).where(LoginAttempt.username_key == username_key, LoginAttempt.success.is_(True))
+    for column, value in where.items():
+        query = query.where(getattr(LoginAttempt, column) == value)
+    last = db.execute(query).scalar_one()
     return aware(last) if last else None
 
 
@@ -137,16 +182,24 @@ def serialize_logins(db: Session, username_key: str) -> None:
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": "aadhya-login:" + username_key})
 
 
-def check_not_locked(db: Session, username_key: str, ip: str, now: datetime) -> None:
+def check_not_locked(db: Session, username_key: str, ip: str, now: datetime, device: str | None = None) -> None:
+    """Raise TooManyTries when this try must wait. `device` is the browser's device_hash, if any."""
+    ip = address_key(ip)
     window = now - timedelta(minutes=LOCK_MINUTES)
-    since = max(window, _last_success(db, username_key) or window)  # a good login clears the count for that name
     wait = f"Wait {LOCK_MINUTES} minutes and try again"
+    # a good login for this name from this address clears this address's count for the name
+    since = max(window, _last_success(db, username_key, ip=ip) or window)
     if _failures_since(db, since, username_key=username_key, ip=ip) >= LOCK_AFTER:
         raise TooManyTries(f"Too many wrong passwords for this user name. {wait}, or ask the owner to reset your password.")
     if ip and _failures_since(db, window, ip=ip) >= IP_LOCK_AFTER:
         raise TooManyTries(f"Too many wrong passwords from this network. {wait}.")
+    since = max(window, _last_success(db, username_key) or window)
     if _failures_since(db, since, username_key=username_key) >= NAME_LOCK_AFTER:
-        raise TooManyTries(f"Too many wrong passwords for this user name. {wait}, or ask the owner to reset your password.")
+        known = device and _last_success(db, username_key, device_hash=device)
+        if not known or now - known > timedelta(days=KNOWN_DEVICE_DAYS):
+            raise TooManyTries(
+                f"Too many wrong passwords for this user name. {wait}, or ask the owner to reset your password."
+            )
 
 
 def clear_attempts(db: Session, username_key: str) -> None:
@@ -154,9 +207,15 @@ def clear_attempts(db: Session, username_key: str) -> None:
     db.execute(delete(LoginAttempt).where(LoginAttempt.username_key == username_key))
 
 
-def record_attempt(db: Session, username_key: str, ip: str, success: bool, now: datetime) -> None:
-    db.add(LoginAttempt(username_key=username_key[:40], ip=ip[:64], success=success, at=now))
-    db.execute(delete(LoginAttempt).where(LoginAttempt.at < now - timedelta(days=ATTEMPTS_KEPT_DAYS)))
+def record_attempt(
+    db: Session, username_key: str, ip: str, success: bool, now: datetime, device: str | None = None
+) -> None:
+    db.add(LoginAttempt(username_key=username_key[:40], ip=address_key(ip), success=success, at=now,
+                        device_hash=device if success else None))
+    db.execute(delete(LoginAttempt).where(
+        (LoginAttempt.success.is_(False) & (LoginAttempt.at < now - timedelta(days=ATTEMPTS_KEPT_DAYS)))
+        | (LoginAttempt.at < now - timedelta(days=KNOWN_DEVICE_DAYS))
+    ))
 
 
 # ---------- sessions ----------
@@ -165,18 +224,24 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def authenticate(db: Session, username: str, password: str, ip: str, user_agent: str) -> tuple[User, str]:
-    """Check a login and start a session. Returns the user and the token for the cookie. Commits."""
+def authenticate(
+    db: Session, username: str, password: str, ip: str, user_agent: str, device_token: str | None = None
+) -> tuple[User, str]:
+    """Check a login and start a session. Returns the user and the token for the cookie. Commits.
+
+    `device_token` is the browser's device cookie (the caller makes one when the browser has none);
+    a good login remembers it, so this browser gets past the name-wide lock later."""
     now = utcnow()
     key = username.strip().lower()
+    device = device_hash(device_token)
     serialize_logins(db, key)
-    check_not_locked(db, key, ip, now)
+    check_not_locked(db, key, ip, now, device)
     user = db.execute(select(User).where(User.username_key == key)).scalar_one_or_none() if key else None
     good = verify_password(password, user.password_hash if user else _DUMMY_HASH) and user is not None
     # A switched-off login gets the same answer as a wrong password: it doesn't tell an ex-employee
     # that their old password still works.
     good = good and user.is_active
-    record_attempt(db, key, ip, good, now)
+    record_attempt(db, key, ip, good, now, device)
     if not good:
         db.commit()
         raise LoginFailed("Wrong user name or password.")
@@ -219,7 +284,8 @@ def session_user(db: Session, token: str | None) -> tuple[UserSession, User] | N
         db.commit()
         return None
     if now - aware(sess.last_seen_at) > TOUCH_EVERY:
-        sess.last_seen_at = now
+        # a plain UPDATE: if the session was ended a moment ago (reset, switched off) it simply touches nothing
+        db.execute(update(UserSession).where(UserSession.id == sess.id).values(last_seen_at=now))
         db.commit()
     return sess, user
 

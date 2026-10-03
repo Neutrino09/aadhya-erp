@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name", default="", help="full name shown in the app (new owner only)")
     parser.add_argument("--reset", action="store_true",
                         help="new password for an existing user, who becomes an active owner; clears the wrong-password lock")
+    parser.add_argument("--yes", action="store_true", help="with --reset: don't ask before making a non-owner an owner")
     args = parser.parse_args(argv)
 
     url = settings.require_database_url()
@@ -66,6 +67,10 @@ def main(argv: list[str] | None = None) -> int:
             if existing is None:
                 raise SystemExit(f"There is no user called '{args.username}'.")
             was = existing.role
+            if was != OWNER and not args.yes:
+                answer = input(f"{existing.username} ({existing.full_name}) is '{was}', not an owner. Make them an owner? (y/N) ")
+                if answer.strip().lower() not in {"y", "yes"}:
+                    raise SystemExit("Nothing changed.")
             existing.password_hash = auth.hash_password(_ask_password(existing.username))
             existing.must_change_password = False
             existing.is_active = True

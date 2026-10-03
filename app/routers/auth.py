@@ -1,15 +1,20 @@
 """Logging in and out, your own password, and (owner only) managing users."""
 from __future__ import annotations
 
+import logging
+import secrets
+
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import auth
+from .. import auth, database
 from ..config import settings
 from ..database import get_db, get_write_db
 from ..permissions import CurrentUser, current_user, require_owner
 from ..schemas import LoginIn, PasswordChangeIn, PasswordResetIn, UserIn, UserUpdate
 from ..services import users
+
+log = logging.getLogger("aadhya")
 
 router = APIRouter(prefix="/api/auth", tags=["Login"])
 users_router = APIRouter(prefix="/api/users", tags=["Users"])
@@ -32,12 +37,29 @@ def _set_cookie(response: Response, token: str) -> None:
 
 
 @router.post("/login")
-def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_write_db)):
-    user, token = auth.authenticate(
-        db, body.username, body.password, client_ip(request), request.headers.get("user-agent", "")
-    )
+def login(body: LoginIn, request: Request, response: Response):
+    # The slot comes before the database connection: a flood of logins waits here (or is told the
+    # server is busy) instead of holding connections that everyone else's screens need.
+    device = request.cookies.get(auth.DEVICE_COOKIE) or secrets.token_urlsafe(32)
+    with auth.login_slot():
+        db = database.write_session()
+        try:
+            user, token = auth.authenticate(
+                db, body.username, body.password, client_ip(request), request.headers.get("user-agent", ""), device
+            )
+            out = users.user_out(user)
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+    if settings.cookie_secure and request.url.scheme != "https":
+        log.warning("COOKIE_SECURE=true but this login came over plain http: the browser will not keep the login. "
+                    "Use the https:// address, or check the proxy headers (FORWARDED_ALLOW_IPS).")
     _set_cookie(response, token)
-    return users.user_out(user)
+    response.set_cookie(auth.DEVICE_COOKIE, device, max_age=365 * 86400, httponly=True,
+                        secure=settings.cookie_secure, samesite="lax", path="/")
+    return out
 
 
 @router.post("/logout")

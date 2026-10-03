@@ -14,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from . import __version__, auth, database, migrate, seed
 from .config import WEB_DIR, settings
@@ -81,8 +82,8 @@ async def guard(request: Request, call_next):
     if is_api and path not in PUBLIC_API:
         try:
             user = await run_in_threadpool(_lookup, request.cookies.get(auth.COOKIE_NAME))
-        except OperationalError as exc:
-            return await database_unavailable_handler(request, exc)
+        except (OperationalError, PoolTimeout) as exc:
+            return _with_headers(await database_unavailable_handler(request, exc))
         if user is None:
             return _with_headers(JSONResponse({"detail": "Please log in.", "login_required": True}, 401))
         if user.must_change_password and path not in TEMPORARY_PASSWORD_API:
@@ -117,7 +118,8 @@ async def app_error_handler(_request: Request, exc: AppError):
 
 
 @app.exception_handler(OperationalError)
-async def database_unavailable_handler(_request: Request, exc: OperationalError):
+@app.exception_handler(PoolTimeout)
+async def database_unavailable_handler(_request: Request, exc: Exception):
     # PostgreSQL switched off or restarting, a dropped connection, a deadlock: tell the user in plain words
     # (the app window shows the technical reason for whoever runs the computer)
     log.error("Database problem: %s", database.explain(database.state.url, exc))

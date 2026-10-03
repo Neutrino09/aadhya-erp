@@ -26,6 +26,13 @@ ADDR=""
 if [ "$(uname)" = "Darwin" ]; then
   ADDR="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
 fi
+# uvicorn reads FORWARDED_ALLOW_IPS (the HTTPS proxy's address, online only) from the environment
+# when it starts, before the app reads .env, so take it from .env here.
+if [ -z "${FORWARDED_ALLOW_IPS:-}" ] && [ -f .env ]; then
+  FORWARDED_ALLOW_IPS="$(sed -n 's/^[[:space:]]*FORWARDED_ALLOW_IPS[[:space:]]*=[[:space:]]*//p' .env | tail -n 1)"
+  if [ -n "$FORWARDED_ALLOW_IPS" ]; then export FORWARDED_ALLOW_IPS; fi
+fi
+
 echo "Aadhya ERP is running: http://localhost:8000"
 if [ -n "$ADDR" ]; then
   echo "Other computers and phones on this network: http://$ADDR:8000"

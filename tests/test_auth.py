@@ -535,7 +535,11 @@ def test_create_owner_reset_clears_lock_switches_on_and_promotes(anon, monkeypat
     for _ in range(auth.LOCK_AFTER):
         login(anon, "ravi", "wrong-password-1")
     monkeypatch.setenv("OWNER_PASSWORD", "ravi-owner-pass-1")
-    assert create_owner.main(["--username", "RAVI", "--reset"]) == 0
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")  # a typo in the name must not make someone owner
+    with pytest.raises(SystemExit, match="Nothing changed"):
+        create_owner.main(["--username", "RAVI", "--reset"])
+    assert failures_recorded("ravi") == auth.LOCK_AFTER
+    assert create_owner.main(["--username", "RAVI", "--reset", "--yes"]) == 0
     assert failures_recorded("ravi") == 0
     me = log_in(fresh_browser(), "ravi", "ravi-owner-pass-1").get("/api/auth/me").json()
     assert me["role"] == "owner" and me["is_active"] is True and me["must_change_password"] is False
@@ -692,3 +696,85 @@ def test_two_owners_cannot_remove_each_other_at_the_same_moment(client):
     assert "at least one active owner" in outcome["second"]
     owners = [u for u in db_rows(User) if u.role == "owner" and u.is_active]
     assert [u.id for u in owners] == [a]
+
+
+# ---------- second review: known browsers, IPv6, load ----------
+
+def _record_failures(username, addresses, minutes_ago=1):
+    db = database.write_session()
+    try:
+        for ip in addresses:
+            auth.record_attempt(db, username, ip, False, utcnow() - timedelta(minutes=minutes_ago))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_a_browser_that_logged_in_before_gets_past_the_name_wide_lock(anon):
+    add_user("ravi", "floor")
+    phone = browser_at("198.51.100.7")
+    first = login(phone, "ravi", PASSWORD)
+    assert first.status_code == 200
+    device_cookie = [c for c in first.headers.get_list("set-cookie") if c.startswith(auth.DEVICE_COOKIE + "=")]
+    assert device_cookie and "httponly" in device_cookie[0].lower()
+    # afterwards someone guesses from many addresses (4 each, under the per-address limit)
+    _record_failures("ravi", [f"10.0.{i // 4}.1" for i in range(auth.NAME_LOCK_AFTER)], minutes_ago=0)
+    assert login(browser_at("198.51.100.20"), "ravi", PASSWORD).status_code == 429  # an unknown browser waits
+    phone_elsewhere = TestClient(app, headers=HEADERS, client=("203.0.113.9", 50000),
+                                 cookies={auth.DEVICE_COOKIE: phone.cookies.get(auth.DEVICE_COOKIE)})
+    assert login(phone_elsewhere, "ravi", PASSWORD).status_code == 200  # Ravi's own phone, even on another network
+
+
+def test_a_known_browser_is_forgotten_after_30_days(anon):
+    add_user("ravi", "floor")
+    phone = browser_at("198.51.100.7")
+    assert login(phone, "ravi", PASSWORD).status_code == 200
+    run_sql(update(LoginAttempt).where(LoginAttempt.success.is_(True)).values(at=utcnow() - timedelta(days=31)))
+    _record_failures("ravi", [f"10.0.{i // 4}.1" for i in range(auth.NAME_LOCK_AFTER)])
+    assert login(phone, "ravi", PASSWORD).status_code == 429
+
+
+def test_ipv6_addresses_count_per_64_network(anon):
+    add_user("ravi", "floor")
+    for i in range(auth.LOCK_AFTER):
+        assert login(browser_at(f"2001:db8:0:1::{i + 1}"), "ravi", "wrong-password-1").status_code == 401
+    assert login(browser_at("2001:db8:0:1::99"), "ravi", PASSWORD).status_code == 429  # same /64: same "address"
+    assert login(browser_at("2001:db8:0:2::1"), "ravi", PASSWORD).status_code == 200  # another /64
+
+
+@pytest.mark.parametrize("ip, key", [
+    ("203.0.113.5", "203.0.113.5"),
+    ("2001:db8:0:1:aaaa:bbbb:cccc:dddd", "2001:db8:0:1::/64"),
+    ("::ffff:203.0.113.5", "203.0.113.5"),
+    ("testclient", "testclient"),
+    ("", ""),
+])
+def test_address_key(ip, key):
+    assert auth.address_key(ip) == key
+
+
+def test_a_flood_of_logins_gets_a_busy_answer_not_a_stuck_server(anon, monkeypatch):
+    import threading as _threading
+
+    add_user("ravi", "floor")
+    monkeypatch.setattr(auth, "LOGIN_SLOTS", _threading.BoundedSemaphore(1))
+    monkeypatch.setattr(auth, "LOGIN_WAIT_SECONDS", 0.05)
+    auth.LOGIN_SLOTS.acquire()  # every slot taken by other logins
+    try:
+        r = login(anon, "ravi", PASSWORD)
+        assert r.status_code == 429 and "busy" in r.json()["detail"]
+    finally:
+        auth.LOGIN_SLOTS.release()
+    assert login(anon, "ravi", PASSWORD).status_code == 200
+
+
+def test_no_free_database_connection_gives_the_plain_message(client, monkeypatch):
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    def busy():
+        raise PoolTimeout("QueuePool limit of size 5 overflow 10 reached")
+
+    monkeypatch.setattr(database.state, "write_session", busy)
+    r = client.get("/api/parts")
+    assert r.status_code == 503 and "database is not available" in r.json()["detail"]
+    assert r.headers["x-frame-options"] == "DENY"
