@@ -778,3 +778,32 @@ def test_no_free_database_connection_gives_the_plain_message(client, monkeypatch
     r = client.get("/api/parts")
     assert r.status_code == 503 and "database is not available" in r.json()["detail"]
     assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_a_copied_device_cookie_gets_only_a_few_tries(anon):
+    """Third review: a known browser's cookie copied off a shared PC must not lift the name-wide lock for good."""
+    add_user("ravi", "floor")
+    shared_pc = browser_at("198.51.100.7")
+    assert login(shared_pc, "ravi", PASSWORD).status_code == 200
+    cookie = shared_pc.cookies.get(auth.DEVICE_COOKIE)
+    _record_failures("ravi", [f"10.0.{i // 4}.1" for i in range(auth.NAME_LOCK_AFTER)], minutes_ago=0)
+    for i in range(auth.LOCK_AFTER):  # the thief guesses from a new address each time
+        thief = TestClient(app, headers=HEADERS, client=(f"203.0.113.{i + 1}", 50000), cookies={auth.DEVICE_COOKIE: cookie})
+        assert login(thief, "ravi", "wrong-password-1").status_code == 401
+    thief = TestClient(app, headers=HEADERS, client=("203.0.113.200", 50000), cookies={auth.DEVICE_COOKIE: cookie})
+    assert login(thief, "ravi", PASSWORD).status_code == 429
+
+
+def test_start_script_reads_the_proxy_address_like_the_app(tmp_path):
+    import subprocess
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "start.sh"
+    start = 'if [ -z "${FORWARDED_ALLOW_IPS:-}" ]'
+    block = start + script.read_text().split(start, 1)[1].split("\nfi\n", 1)[0] + "\nfi\n"
+    for line in ('FORWARDED_ALLOW_IPS="10.0.0.5"', "FORWARDED_ALLOW_IPS='10.0.0.5'", "FORWARDED_ALLOW_IPS = 10.0.0.5 ",
+                 'FORWARDED_ALLOW_IPS="10.0.0.5"\r'):
+        (tmp_path / ".env").write_bytes(f"COMPANY_NAME=X\r\n{line}\n".encode())
+        out = subprocess.run(["sh", "-c", "unset FORWARDED_ALLOW_IPS\n" + block + 'printf "[%s]" "$FORWARDED_ALLOW_IPS"'],
+                             cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+        assert out == "[10.0.0.5]", (line, out)

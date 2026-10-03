@@ -195,8 +195,11 @@ def check_not_locked(db: Session, username_key: str, ip: str, now: datetime, dev
         raise TooManyTries(f"Too many wrong passwords from this network. {wait}.")
     since = max(window, _last_success(db, username_key) or window)
     if _failures_since(db, since, username_key=username_key) >= NAME_LOCK_AFTER:
+        # A known browser still gets in, but only while it isn't guessing itself: a device cookie copied off a
+        # shared PC gets LOCK_AFTER tries per window, however many addresses it is used from.
         known = device and _last_success(db, username_key, device_hash=device)
-        if not known or now - known > timedelta(days=KNOWN_DEVICE_DAYS):
+        fresh = known and now - known <= timedelta(days=KNOWN_DEVICE_DAYS)
+        if not fresh or _failures_since(db, window, username_key=username_key, device_hash=device) >= LOCK_AFTER:
             raise TooManyTries(
                 f"Too many wrong passwords for this user name. {wait}, or ask the owner to reset your password."
             )
@@ -210,8 +213,7 @@ def clear_attempts(db: Session, username_key: str) -> None:
 def record_attempt(
     db: Session, username_key: str, ip: str, success: bool, now: datetime, device: str | None = None
 ) -> None:
-    db.add(LoginAttempt(username_key=username_key[:40], ip=address_key(ip), success=success, at=now,
-                        device_hash=device if success else None))
+    db.add(LoginAttempt(username_key=username_key[:40], ip=address_key(ip), success=success, at=now, device_hash=device))
     db.execute(delete(LoginAttempt).where(
         (LoginAttempt.success.is_(False) & (LoginAttempt.at < now - timedelta(days=ATTEMPTS_KEPT_DAYS)))
         | (LoginAttempt.at < now - timedelta(days=KNOWN_DEVICE_DAYS))

@@ -53,6 +53,12 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
 - Task 1 (3 Oct 2026), user accounts: done, pending the tester's and reviewer's reports. Each person has their own login (migration 0003: users, user_sessions, login_attempts). The owner manages users in the app (user menu → Users). The first owner comes from `python -m app.create_owner`. Every /api/ route needs a login. The roles are stored but not yet enforced, except that only the owner manages users.
 - The Mac app (database aadhya_p0) is on migration 0003 and has no users yet. Create the owner with `.venv/bin/python -m app.create_owner --username amitjain --name "Aadish Jain"`.
 - Next: task 2 (enforce the four roles on every route), then task 3 (audit trail). Hosting is waiting for Aadish's decision.
+- Must-dos when the app goes online (from the reviews of task 1):
+  - Set COOKIE_SECURE=true.
+  - Set FORWARDED_ALLOW_IPS to the proxy's address, or "*" when only the platform's load balancer can reach the app.
+  - Rate-limit /api/auth/login per address at the proxy.
+  - Add an index on login_attempts.at if that table grows large.
+  - Optional later: make the login route async, so logins waiting for a slot hold no worker thread.
 
 ## Known limits
 - Roles not enforced yet (Phase 1 task 2). No undo for a confirmed production run, set or sale (correct with a stock adjustment).
