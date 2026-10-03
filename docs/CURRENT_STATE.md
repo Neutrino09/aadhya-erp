@@ -52,7 +52,11 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
 ## Phase 1 progress
 - Task 1 (3 Oct 2026), user accounts: done. The tester and four reviewer passes found no blockers left; 162 tests pass on PostgreSQL, 152 on SQLite, and the browser check passes 23 of 23. Each person has their own login (migration 0003: users, user_sessions, login_attempts). The owner manages users in the app (user menu → Users). The first owner comes from `python -m app.create_owner`. Every /api/ route needs a login. The roles are stored but not yet enforced, except that only the owner manages users.
 - The Mac app (database aadhya_p0) is on migration 0003 and has no users yet. Create the owner with `.venv/bin/python -m app.create_owner --username amitjain --name "Aadish Jain"`.
-- Next: task 2 (enforce the four roles on every route), then task 3 (audit trail). Hosting is waiting for Aadish's decision.
+- Task 2 (3 Oct 2026), the four roles: built, waiting for the tester's and reviewer's reports.
+  - Every /api/ route names who may use it (app/permissions.py). tests/test_roles.py holds the full who-may-do-what table and checks it against the code and over HTTP.
+  - Floor and Viewer get every answer filtered of money, sales and customer fields.
+  - The screens show only what each role can use.
+- Next: task 3 (audit trail). Hosting is decided (DigitalOcean); deployment comes after task 3.
 - Must-dos when the app goes online (from the reviews of task 1):
   - Set COOKIE_SECURE=true.
   - Set FORWARDED_ALLOW_IPS to the proxy's address, or "*" when only the platform's load balancer can reach the app.
@@ -61,5 +65,5 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   - Optional later: make the login route async, so logins waiting for a slot hold no worker thread.
 
 ## Known limits
-- Roles not enforced yet (Phase 1 task 2). No undo for a confirmed production run, set or sale (correct with a stock adjustment).
+- No undo for a confirmed production run, set or sale (correct with a stock adjustment).
 - Single-level BOM, single-line sales, no purchase orders, vendors or lead times yet.

@@ -1,5 +1,6 @@
 // Module → Production Planning: record a finished set (e.g. LH + RH) or a single item, check the components, confirm.
 import { api, notifyChanged } from '../api.js';
+import { session } from '../session.js';
 import { combobox } from '../ui/combobox.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
 import { button, emptyState, h, iconButton, statusChip, strip } from '../ui/dom.js';
@@ -169,12 +170,17 @@ export async function render(root) {
   let check = null;
   let checking = 0;
   let mode = savedMode() === 'item' ? 'item' : 'set';
+  // Floor and the owner record production; Accounts reads the history and keeps the sets (master data).
+  const canRecord = session.is('owner', 'floor');
+  const canManageSets = session.is('owner', 'accounts');
 
   const frame = pageFrame(root, {
     crumbs: 'Module',
     title: 'Production Planning',
-    subtitle: 'Record what was built, check the components, then confirm to update stock.',
-    actions: [button('Sets', { iconName: 'layers', onClick: () => openSetsDialog() })],
+    subtitle: canRecord
+      ? 'Record what was built, check the components, then confirm to update stock.'
+      : 'What was produced, and from which components.',
+    actions: canManageSets ? [button('Sets', { iconName: 'layers', onClick: () => openSetsDialog() })] : [],
   });
 
   const setBox = combobox({ placeholder: 'Search set', onChange: () => runCheck() });
@@ -240,15 +246,15 @@ export async function render(root) {
     empty: () => emptyState('No production posted yet', 'Recorded sets and production runs will be listed here.'),
   });
 
-  frame.body.append(
-    h('section', { class: 'card' }, tabs,
+  frame.body.append(...[
+    canRecord ? h('section', { class: 'card' }, tabs,
       h('div', { class: 'card-body', style: { paddingTop: '14px' } },
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } }, formRow, message))),
-    h('section', { class: 'card' },
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } }, formRow, message))) : null,
+    canRecord ? h('section', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', { class: 'card-title', text: 'Required components' }), h('div', { class: 'spacer' }), confirmBtn),
-      reqTable.el),
+      reqTable.el) : null,
     card({ title: 'Production history', subtitle: 'Click a row to see what it consumed', flush: true, body: history.el }),
-  );
+  ].filter(Boolean));
 
   function showMode() {
     tabSet.setAttribute('aria-selected', String(mode === 'set'));
@@ -371,7 +377,7 @@ export async function render(root) {
     if (!itemBox.value && items.length) itemBox.value = items[0].id;
     if (!setBox.value && sets.length) setBox.value = sets[0].id;
     history.setRows(hist);
-    await runCheck();
+    if (canRecord) await runCheck();
   }
 
   showMode();

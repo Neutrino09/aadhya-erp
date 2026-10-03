@@ -1,5 +1,6 @@
 // Module → Part Master, New → Part Create, and the part detail view.
 import { api, notifyChanged } from '../api.js';
+import { session } from '../session.js';
 import { store } from '../store.js';
 import { openColumnsDialog } from '../ui/columns.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
@@ -11,6 +12,9 @@ import { card, onDataChanged, pageFrame, searchBox, selectBox } from '../ui/page
 import { openPopMenu } from '../ui/popmenu.js';
 import { dataTable } from '../ui/table.js';
 import { toast } from '../ui/toast.js';
+
+// Owner and Accounts change Part Master; everyone else only looks (the server checks it again).
+const canEdit = () => session.is('owner', 'accounts');
 
 function submitOnEnter(formEl, save) {
   formEl.addEventListener('keydown', (e) => {
@@ -125,10 +129,10 @@ export async function openPartView(partId) {
     { class: 'grid grid-4', style: { gap: '10px' } },
     [
       ['On hand', `${num(inv.qty_on_hand)} ${p.unit}`],
-      ['Stock value', money(inv.value)],
+      session.is('owner', 'accounts') ? ['Stock value', money(inv.value)] : null,
       ['Low / critical level', `${num(inv.min_level)} / ${num(inv.critical_level)}`],
       ['Status', stockChip(inv.stock_status, inv.stock_status_label)],
-    ].map(([k, v]) => h('div', { class: 'card', style: { padding: '10px 12px', boxShadow: 'none' } }, h('div', { class: 'muted', style: { fontSize: '12px' }, text: k }), h('div', { style: { fontWeight: 600, marginTop: '2px' } }, v))),
+    ].filter(Boolean).map(([k, v]) => h('div', { class: 'card', style: { padding: '10px 12px', boxShadow: 'none' } }, h('div', { class: 'muted', style: { fontSize: '12px' }, text: k }), h('div', { style: { fontWeight: 600, marginTop: '2px' } }, v))),
   );
 
   const usedIn = p.used_in.length
@@ -157,15 +161,15 @@ export async function openPartView(partId) {
       h('div', { class: 'form-section', text: 'Used in' }), usedIn,
       h('div', { class: 'form-section', text: 'Recent stock movements' }), moves,
     ),
-    left: button(p.status === 'Active' ? 'Deactivate' : 'Activate', {
+    left: canEdit() ? button(p.status === 'Active' ? 'Deactivate' : 'Activate', {
       kind: 'ghost danger',
       iconName: 'power',
       onClick: () => { dlg.close(); setPartStatus(p, p.status === 'Active' ? 'Inactive' : 'Active'); },
-    }),
+    }) : null,
     actions: [
       button('Close', { onClick: () => dlg.close() }),
-      button('Edit', { kind: 'primary', iconName: 'edit', onClick: () => { dlg.close(); openPartForm(p); } }),
-    ],
+      canEdit() ? button('Edit', { kind: 'primary', iconName: 'edit', onClick: () => { dlg.close(); openPartForm(p); } }) : null,
+    ].filter(Boolean),
   });
 }
 
@@ -180,8 +184,8 @@ export async function render(root) {
     title: 'Part Master',
     subtitle: 'Every part the company stocks: components, raw material, consumables and finished goods.',
     actions: [
-      button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('part', 'Part Master') }),
-      button('Import', {
+      session.is('owner') ? button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('part', 'Part Master') }) : null,
+      !canEdit() ? null : button('Import', {
         iconName: 'upload',
         onClick: () =>
           openImportDialog({
@@ -193,8 +197,8 @@ export async function render(root) {
           }),
       }),
       button('Export', { iconName: 'download', onClick: () => api.download('/api/parts/export', 'part_master.xlsx') }),
-      button('Create Part', { kind: 'primary', iconName: 'plus', onClick: () => openPartForm() }),
-    ],
+      canEdit() ? button('Create Part', { kind: 'primary', iconName: 'plus', onClick: () => openPartForm() }) : null,
+    ].filter(Boolean),
   });
 
   const search = searchBox('Search part no., name, description…', (q) => table.setSearch(q));
@@ -217,9 +221,10 @@ export async function render(root) {
       total
         ? emptyState('No parts match', 'Try a different search or filter.')
         : emptyState('No parts yet', 'Create your first part or import a list from Excel.',
-            button('Create Part', { kind: 'primary', iconName: 'plus', onClick: () => openPartForm() })),
+            canEdit() ? button('Create Part', { kind: 'primary', iconName: 'plus', onClick: () => openPartForm() }) : null),
   });
   table.el.addEventListener('table:rendered', (e) => { count.textContent = `${e.detail.count} of ${parts.length} parts`; });
+
 
   function columns() {
     return [
@@ -243,8 +248,8 @@ export async function render(root) {
         render: (r) =>
           h('div', {},
             iconButton('eye', 'View', () => openPartView(r.id)),
-            iconButton('edit', 'Edit', () => openPartForm(r)),
-            iconButton('more', 'More actions', (e) =>
+            canEdit() ? iconButton('edit', 'Edit', () => openPartForm(r)) : null,
+            !canEdit() ? null : iconButton('more', 'More actions', (e) =>
               openPopMenu(e.currentTarget, [
                 r.status === 'Active'
                   ? { label: 'Deactivate', icon: 'power', onClick: () => setPartStatus(r, 'Inactive') }

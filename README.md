@@ -246,8 +246,11 @@ Until the app is online with HTTPS (Phase 1), keep it on the office network: no 
 
 ## 9. Limits of version 1.2
 
-- Every person has their own login, but the four roles (Owner, Floor, Accounts, Viewer) are not enforced yet:
-  everyone who logs in can do everything except manage users. Phase 1 adds the role rules.
+- Four roles, checked by the server on every request (app/permissions.py):
+  - Owner: everything.
+  - Accounts: sales, parties, rates, reports, parts, item lists and sets, Stock In with a rate. No count corrections, no low/critical levels.
+  - Floor: production, Stock In without a rate, count corrections and the count import. Never sees rates, costs, sales or customers.
+  - Viewer: dashboard and stock, read-only, quantities only.
 - A confirmed production run or sale can't be undone from the screen. Correct mistakes with
   Inventory → Adjust stock (it asks for a reason and is kept in the history).
 - Sales are single-line entries. Quotations, orders, invoices and customer history are marked "Later".

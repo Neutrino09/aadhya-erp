@@ -1,5 +1,6 @@
 // Home: live dashboard. Every number comes from /api/dashboard and refreshes on its own.
 import { api } from '../api.js';
+import { session } from '../session.js';
 import { barChart, meter, stockHealth } from '../ui/charts.js';
 import { button, emptyState, h, icon, stockChip } from '../ui/dom.js';
 import { date, dateTime, money, money0, moneyShort, num, plural, signed, time } from '../ui/format.js';
@@ -32,9 +33,12 @@ function miniTable(headers, rows) {
 }
 
 export async function render(root) {
+  // Floor and Viewer get quantities only: the server sends them no money or sales at all.
+  const seesMoney = session.is('owner', 'accounts');
+  const overview = seesMoney ? 'Live overview of stock and sales' : 'Live overview of stock';
   const frame = pageFrame(root, {
     title: 'Home',
-    subtitle: 'Live overview of stock and sales',
+    subtitle: overview,
     actions: [button('Refresh', { iconName: 'refresh', onClick: () => load() })],
   });
   const body = frame.body;
@@ -43,7 +47,26 @@ export async function render(root) {
 
   function renderAll(d) {
     const k = d.kpis;
-    const tiles = h(
+    const tiles = !seesMoney ? h(
+      'div',
+      { class: 'grid grid-4' },
+      kpi({
+        label: 'Total items', iconName: 'part', value: num(k.total_items, 0),
+        foot: [`Active parts · ${plural(k.item_count, 'producible item')}`], href: '#/parts',
+      }),
+      kpi({
+        label: 'Critical stock', iconName: 'alert', value: num(k.critical_count, 0), tone: 'kpi-crit',
+        foot: ['Parts at or below critical level'], href: '#/inventory?status=critical',
+      }),
+      kpi({
+        label: 'Low stock', iconName: 'stock', value: num(k.low_count, 0),
+        foot: ['Parts at or below the low level'], href: '#/inventory?status=attention',
+      }),
+      kpi({
+        label: 'Out of stock', iconName: 'stock', value: num(k.out_count, 0),
+        foot: ['Active parts with nothing on hand'], href: '#/inventory?status=out',
+      }),
+    ) : h(
       'div',
       { class: 'grid grid-4' },
       kpi({
@@ -72,7 +95,7 @@ export async function render(root) {
     });
 
     // Stock value by category (one measure across categories -> bars, sorted)
-    const cats = d.value_by_category.filter((c) => c.value > 0).slice(0, 10);
+    const cats = (d.value_by_category || []).filter((c) => c.value > 0).slice(0, 10);
     const toggle = button(showCategoryTable ? 'Chart' : 'Table', {
       kind: 'ghost small',
       onClick: () => { showCategoryTable = !showCategoryTable; renderAll(last); },
@@ -141,7 +164,7 @@ export async function render(root) {
     });
 
     // Recent sales
-    const saleRows = d.recent_sales.map((s) =>
+    const saleRows = (d.recent_sales || []).map((s) =>
       h('tr', {},
         h('td', {}, h('div', { class: 'cell-main nowrap', text: s.number }), h('div', { class: 'cell-sub', text: date(s.doc_date) })),
         h('td', { text: s.party_name }),
@@ -160,8 +183,8 @@ export async function render(root) {
       tiles,
       h('div', { class: 'grid grid-7-5 align-start' },
         h('div', { class: 'stack' }, health, lowCard),
-        h('div', { class: 'stack' }, valueCard, outCard)),
-      h('div', { class: 'grid grid-7-5 align-start' }, txCard, salesCard),
+        h('div', { class: 'stack' }, seesMoney ? valueCard : null, outCard)),
+      seesMoney ? h('div', { class: 'grid grid-7-5 align-start' }, txCard, salesCard) : txCard,
     );
   }
 
@@ -170,7 +193,7 @@ export async function render(root) {
     try {
       last = await api.get('/api/dashboard');
       renderAll(last);
-      frame.setSubtitle(`Live overview of stock and sales · updated ${time()}`);
+      frame.setSubtitle(`${overview} · updated ${time()}`);
     } catch (err) {
       frame.setSubtitle(`Couldn’t refresh: ${err.message}`);
     } finally {

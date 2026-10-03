@@ -9,15 +9,20 @@ import { openPartForm } from './pages/parts.js';
 import { openPartyForm } from './pages/parties.js';
 import { openPasswordDialog, renderLogin, renderPasswordChoice } from './pages/login.js';
 
+// Who sees which screen. The server checks every request anyway; this only keeps the menus
+// to what each person can use (see app/permissions.py for the real rules).
+const ALL = ['owner', 'accounts', 'floor', 'viewer'];
+const MONEY = ['owner', 'accounts'];
+
 const ROUTES = {
-  home: { load: () => import('./pages/home.js'), menu: 'home', title: 'Home' },
-  parts: { load: () => import('./pages/parts.js'), menu: 'module', title: 'Part Master' },
-  parties: { load: () => import('./pages/parties.js'), menu: 'module', title: 'Party Master' },
-  items: { load: () => import('./pages/items.js'), menu: 'module', title: 'Item Master Data' },
-  inventory: { load: () => import('./pages/inventory.js'), menu: 'module', title: 'Inventory' },
-  production: { load: () => import('./pages/production.js'), menu: 'module', title: 'Production Planning' },
-  sales: { load: () => import('./pages/sales.js'), menu: 'sales', title: 'Sales' },
-  users: { load: () => import('./pages/users.js'), menu: '', title: 'Users' },
+  home: { load: () => import('./pages/home.js'), menu: 'home', title: 'Home', roles: ALL },
+  parts: { load: () => import('./pages/parts.js'), menu: 'module', title: 'Part Master', roles: ALL },
+  parties: { load: () => import('./pages/parties.js'), menu: 'module', title: 'Party Master', roles: MONEY },
+  items: { load: () => import('./pages/items.js'), menu: 'module', title: 'Item Master Data', roles: MONEY },
+  inventory: { load: () => import('./pages/inventory.js'), menu: 'module', title: 'Inventory', roles: ALL },
+  production: { load: () => import('./pages/production.js'), menu: 'module', title: 'Production Planning', roles: ['owner', 'accounts', 'floor'] },
+  sales: { load: () => import('./pages/sales.js'), menu: 'sales', title: 'Sales', roles: MONEY },
+  users: { load: () => import('./pages/users.js'), menu: '', title: 'Users', roles: ['owner'] },
 };
 
 const MENU = [
@@ -27,8 +32,8 @@ const MENU = [
     label: 'New',
     icon: 'plus',
     items: [
-      { label: 'Part Create', text: 'Add a new part to Part Master', icon: 'part', action: () => openPartForm() },
-      { label: 'Party Create', text: 'Add a customer, supplier or other party', icon: 'party', action: () => openPartyForm() },
+      { label: 'Part Create', text: 'Add a new part to Part Master', icon: 'part', action: () => openPartForm(), roles: MONEY },
+      { label: 'Party Create', text: 'Add a customer, supplier or other party', icon: 'party', action: () => openPartyForm(), roles: MONEY },
     ],
   },
   {
@@ -36,14 +41,14 @@ const MENU = [
     label: 'Module',
     icon: 'layers',
     items: [
-      { label: 'Part Master', text: 'All parts: search, edit, import, export', icon: 'part', href: '#/parts' },
-      { label: 'Party Master', text: 'Customers, suppliers and other parties', icon: 'party', href: '#/parties' },
-      { label: 'Item Master Data', text: 'Component lists per item, with cost', icon: 'layers', href: '#/items' },
-      { label: 'Inventory', text: 'Stock on hand, Stock In, adjustments', icon: 'stock', href: '#/inventory' },
-      { label: 'Production Planning', text: 'Check components and post production', icon: 'factory', href: '#/production' },
+      { label: 'Part Master', text: 'All parts: search, edit, import, export', icon: 'part', href: '#/parts', roles: ROUTES.parts.roles },
+      { label: 'Party Master', text: 'Customers, suppliers and other parties', icon: 'party', href: '#/parties', roles: ROUTES.parties.roles },
+      { label: 'Item Master Data', text: 'Component lists per item, with cost', icon: 'layers', href: '#/items', roles: ROUTES.items.roles },
+      { label: 'Inventory', text: 'Stock on hand, Stock In, adjustments', icon: 'stock', href: '#/inventory', roles: ROUTES.inventory.roles },
+      { label: 'Production Planning', text: 'Check components and post production', icon: 'factory', href: '#/production', roles: ROUTES.production.roles },
     ],
   },
-  { key: 'sales', label: 'Sales', icon: 'cart', href: '#/sales' },
+  { key: 'sales', label: 'Sales', icon: 'cart', href: '#/sales', roles: ROUTES.sales.roles },
 ];
 
 const view = document.getElementById('view');
@@ -73,57 +78,66 @@ function openMenu(key, focusFirst = false) {
   if (focusFirst) dd.querySelector('.dropdown-item')?.focus();
 }
 
-for (const entry of MENU) {
-  const li = h('li');
-  if (!entry.items) {
-    const a = h('a', { class: 'menu-btn', href: entry.href, style: { textDecoration: 'none' } }, icon(entry.icon), entry.label);
-    buttons[entry.key] = a;
-    li.append(a);
-  } else {
-    const btn = h(
-      'button',
-      { class: 'menu-btn', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false' },
-      icon(entry.icon),
-      entry.label,
-      icon('chevron', 'chev'),
-    );
-    const dd = h(
-      'div',
-      { class: 'dropdown', role: 'menu', hidden: true },
-      entry.items.map((item) =>
-        h(
-          'button',
-          {
-            class: 'dropdown-item',
-            type: 'button',
-            role: 'menuitem',
-            onclick: () => {
-              closeMenus();
-              if (item.href) location.hash = item.href;
-              else item.action();
+function visibleMenu(role) {
+  const can = (x) => !x.roles || x.roles.includes(role);
+  return MENU.filter(can)
+    .map((entry) => (entry.items ? { ...entry, items: entry.items.filter(can) } : entry))
+    .filter((entry) => !entry.items || entry.items.length);
+}
+
+function buildMenu(role) {
+  for (const entry of visibleMenu(role)) {
+    const li = h('li');
+    if (!entry.items) {
+      const a = h('a', { class: 'menu-btn', href: entry.href, style: { textDecoration: 'none' } }, icon(entry.icon), entry.label);
+      buttons[entry.key] = a;
+      li.append(a);
+    } else {
+      const btn = h(
+        'button',
+        { class: 'menu-btn', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false' },
+        icon(entry.icon),
+        entry.label,
+        icon('chevron', 'chev'),
+      );
+      const dd = h(
+        'div',
+        { class: 'dropdown', role: 'menu', hidden: true },
+        entry.items.map((item) =>
+          h(
+            'button',
+            {
+              class: 'dropdown-item',
+              type: 'button',
+              role: 'menuitem',
+              onclick: () => {
+                closeMenus();
+                if (item.href) location.hash = item.href;
+                else item.action();
+              },
             },
-          },
-          h('span', { class: 'di-icon' }, icon(item.icon)),
-          h('span', {}, h('strong', { text: item.label }), h('small', { text: item.text })),
+            h('span', { class: 'di-icon' }, icon(item.icon)),
+            h('span', {}, h('strong', { text: item.label }), h('small', { text: item.text })),
+          ),
         ),
-      ),
-    );
-    btn.addEventListener('click', () => (openKey === entry.key ? closeMenus() : openMenu(entry.key)));
-    btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); openMenu(entry.key, true); }
-    });
-    dd.addEventListener('keydown', (e) => {
-      const items = [...dd.querySelectorAll('.dropdown-item')];
-      const i = items.indexOf(document.activeElement);
-      if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
-      if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-      if (e.key === 'Escape') { e.preventDefault(); closeMenus(true); }
-      if (e.key === 'Tab') closeMenus();
-    });
-    buttons[entry.key] = btn;
-    li.append(btn, dd);
+      );
+      btn.addEventListener('click', () => (openKey === entry.key ? closeMenus() : openMenu(entry.key)));
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); openMenu(entry.key, true); }
+      });
+      dd.addEventListener('keydown', (e) => {
+        const items = [...dd.querySelectorAll('.dropdown-item')];
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+        if (e.key === 'Escape') { e.preventDefault(); closeMenus(true); }
+        if (e.key === 'Tab') closeMenus();
+      });
+      buttons[entry.key] = btn;
+      li.append(btn, dd);
+    }
+    menuEl.append(li);
   }
-  menuEl.append(li);
 }
 
 document.addEventListener('pointerdown', (e) => {
@@ -176,7 +190,7 @@ function parseHash() {
 
 async function route() {
   const { name, id, query } = parseHash();
-  if (name === 'new') {
+  if (name === 'new' && session.is(...MONEY)) {
     // deep links: #/new/part, #/new/party
     history.replaceState(null, '', id === 'party' ? '#/parties' : '#/parts');
     await route();
@@ -184,7 +198,7 @@ async function route() {
     return;
   }
   const def = ROUTES[name];
-  if (!def) {
+  if (!def || !def.roles.includes(session.user()?.role)) {
     location.hash = '#/home';
     return;
   }
@@ -230,6 +244,7 @@ function showLogin() {
 
 function startApp(user) {
   session.set(user);
+  buildMenu(user.role);
   document.body.classList.remove('signed-out');
   document.getElementById('user-slot').replaceChildren(userMenu(user));
   store.meta().then((m) => {

@@ -483,11 +483,70 @@ async def main():
             await pg.get_by_label("Type the new password again").fill("ravi-own-password")
             await pg.locator(".login-form .btn.primary").click()
             await pg.locator(".user-btn", has_text="Ravi Kumar").wait_for()
+            ok("Users: owner adds Ravi (Floor); Ravi logs in with the temporary password and chooses his own")
+
+            # ---- Floor (Ravi) sees quantities only: no money, sales, customers or master-data changes
+            menu = await pg.locator("#menu").inner_text()
+            assert "Sales" not in menu and "New" not in menu, menu
+            await goto("home")
+            await pg.locator(".kpi", has_text="Critical stock").wait_for()
+            assert "₹" not in await pg.locator("#view").inner_text()
+            await goto("inventory")
+            await pg.locator("table.data tbody tr").first.wait_for()
+            header = await pg.locator("table.data thead").first.inner_text()
+            assert "Rate" not in header and "Value" not in header, header
+            assert "₹" not in await pg.locator("#view").inner_text()
+            await pg.click(".page-actions button:has-text('Stock In')")
+            await dialog_ready()
+            assert await dlg.get_by_label("Rate per unit").count() == 0
+            await pg.keyboard.press("Escape")
+            await goto("production")
+            await pg.locator(".tab", has_text="Record a set").wait_for()
+            assert await pg.locator(".page-actions button:has-text('Sets')").count() == 0
+            await goto("parts")
+            await pg.locator("table.data tbody tr").first.wait_for()
+            assert await pg.locator(".page-actions button:has-text('Create Part')").count() == 0
+            await pg.goto(f"{BASE}/#/sales")  # typed by hand: sent back home
+            await pg.wait_for_function("() => location.hash === '#/home'")
             await pg.click(".user-btn")
             assert await pg.locator(".popmenu button:has-text('Users')").count() == 0  # owner-only entry hidden
             await pg.click(".popmenu button:has-text('Log out')")
             await pg.locator(".login-card").wait_for()
-            ok("Users: owner adds Ravi (Floor); Ravi logs in with the temporary password, chooses his own, logs out")
+            ok("Floor sees no ₹ anywhere, no Sales or New menu, no rate on Stock In, no Sets or Create Part; logs out")
+
+            # ---- Accounts and Viewer: every screen in their menu opens without a refused request
+            async def first_login(username, temporary, own):
+                await pg.get_by_label("User name").fill(username)
+                await pg.get_by_label("Password").fill(temporary)
+                await pg.locator(".login-form .btn.primary").click()
+                await pg.get_by_label("Current password").fill(temporary)
+                await pg.get_by_label("New password", exact=True).fill(own)
+                await pg.get_by_label("Type the new password again").fill(own)
+                await pg.locator(".login-form .btn.primary").click()
+                await pg.locator(".user-btn").wait_for()
+
+            for username, role, screens in (
+                ("meena", "accounts", ["home", "parts", "parties", "items", "inventory", "production", "sales"]),
+                ("vijay", "viewer", ["home", "parts", "inventory"]),
+            ):
+                post("/api/users", {"username": username, "full_name": username.title(), "role": role,
+                                    "password": "temporary-pass-1"})
+                await first_login(username, "temporary-pass-1", f"{username}-own-password")
+                before = len(errors)
+                for screen in screens:
+                    await goto(screen)
+                    assert await pg.locator(".page-title").first.inner_text(), screen
+                    if role == "viewer":
+                        assert "₹" not in await pg.locator("#view").inner_text(), screen
+                refused = [e for e in errors[before:] if "status of 403" in e]
+                assert not refused, (role, refused)
+                if role == "viewer":
+                    assert "Production" not in await pg.locator("#menu").evaluate("m => m.textContent")
+                    assert await pg.locator(".page-actions button:has-text('Stock In')").count() == 0
+                await pg.click(".user-btn")
+                await pg.click(".popmenu button:has-text('Log out')")
+                await pg.locator(".login-card").wait_for()
+            ok("Accounts (7 screens) and Viewer (3 screens, no ₹) open everything in their menus with no refused request")
 
             # 409s are the expected refusals above (duplicate Part No., sale beyond stock);
             # 401s are the login screen asking who you are (before logging in, the wrong password)

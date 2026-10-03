@@ -1,5 +1,6 @@
 // Module → Party Master and New → Party Create.
 import { api, notifyChanged } from '../api.js';
+import { session } from '../session.js';
 import { store } from '../store.js';
 import { openColumnsDialog } from '../ui/columns.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
@@ -129,7 +130,7 @@ export async function render(root) {
     title: 'Party Master',
     subtitle: 'Customers, suppliers and other business parties.',
     actions: [
-      button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('party', 'Party Master') }),
+      session.is('owner') ? button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('party', 'Party Master') }) : null,  // a setting: owner only
       button('Import', {
         iconName: 'upload',
         onClick: () =>

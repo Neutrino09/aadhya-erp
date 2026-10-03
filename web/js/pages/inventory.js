@@ -1,5 +1,6 @@
 // Module → Inventory: stock on hand, stock in, adjustments, levels and the stock ledger.
 import { api, notifyChanged } from '../api.js';
+import { session } from '../session.js';
 import { openDialog } from '../ui/dialog.js';
 import { button, emptyState, h, iconButton, isTempCode, stockChip, strip, tempNote } from '../ui/dom.js';
 import { buildForm } from '../ui/form.js';
@@ -9,6 +10,15 @@ import { card, onDataChanged, pageFrame, searchBox, selectBox } from '../ui/page
 import { openPopMenu } from '../ui/popmenu.js';
 import { dataTable } from '../ui/table.js';
 import { toast } from '../ui/toast.js';
+
+// What this person may do here (the server checks it again; see app/permissions.py).
+const can = {
+  seeMoney: () => session.is('owner', 'accounts'),
+  stockIn: () => session.is('owner', 'accounts', 'floor'),
+  count: () => session.is('owner', 'floor'),       // count corrections and the stock-count import
+  levels: () => session.is('owner'),
+  rate: () => session.is('owner', 'accounts'),
+};
 
 async function partOptions(activeOnly = true) {
   const rows = await api.get('/api/inventory');
@@ -26,13 +36,19 @@ export async function openStockIn(preselect = null) {
       value: preselect, onChange: (id) => showInfo(id) },
     { key: 'qty', label: 'Quantity received', type: 'number', required: true, min: 0,
       validate: (v) => (v !== null && v <= 0 ? 'Quantity must be greater than 0' : '') },
-    { key: 'rate', label: 'Rate per unit (₹)', type: 'number', min: 0, hint: 'Optional. Becomes the part’s valuation rate.' },
+    can.seeMoney()
+      ? { key: 'rate', label: 'Rate per unit (₹)', type: 'number', min: 0, hint: 'Optional. Becomes the part’s valuation rate.' }
+      : null,
     { key: 'doc_date', label: 'Date', type: 'date', required: true, value: todayIso() },
     { key: 'reference', label: 'Invoice / GRN no.', maxlength: 120, placeholder: 'e.g. 26-27/0156' },
     { key: 'note', label: 'Note', type: 'textarea', span: 2 },
-  ]);
+  ].filter(Boolean));
   function showInfo(id) {
     const r = byId.get(id);
+    if (!can.seeMoney()) {
+      info.textContent = r ? `On hand: ${num(r.qty_on_hand)} ${r.unit}` : '';
+      return;
+    }
     info.textContent = r ? `On hand: ${num(r.qty_on_hand)} ${r.unit} · current rate ${money(r.rate)}` : '';
     if (r && form.get('rate') === null && r.rate) form.set('rate', r.rate);
   }
@@ -52,7 +68,7 @@ export async function openStockIn(preselect = null) {
     dlg.setBusy(true);
     try {
       const row = await api.post('/api/inventory/receipt', {
-        part_id: v.part_id, qty: v.qty, rate: v.rate, doc_date: v.doc_date, reference: v.reference, note: v.note,
+        part_id: v.part_id, qty: v.qty, rate: can.seeMoney() ? v.rate : null, doc_date: v.doc_date, reference: v.reference, note: v.note,
       });
       dlg.close();
       toast(`${row.part_no}: +${num(v.qty)} ${row.unit}. Now ${num(row.qty_on_hand)} in stock.`);
@@ -100,17 +116,19 @@ async function openAdjust(row) {
 }
 
 async function openLevels(row) {
+  const levelsLocked = !can.levels();  // Accounts: the rate only
+  const lockedHint = 'Only the owner changes levels.';
   const form = buildForm([
-    { key: 'min_level', label: `Low stock level (${row.unit})`, type: 'number', min: 0, value: row.min_level,
-      hint: 'At or below this, the part shows as Low. 0 = not set.' },
-    { key: 'critical_level', label: `Critical level (${row.unit})`, type: 'number', min: 0, value: row.critical_level,
-      hint: 'At or below this, the part shows as Critical. 0 = not set.' },
+    { key: 'min_level', label: `Low stock level (${row.unit})`, type: 'number', min: 0, value: row.min_level, readonly: levelsLocked,
+      hint: levelsLocked ? lockedHint : 'At or below this, the part shows as Low. 0 = not set.' },
+    { key: 'critical_level', label: `Critical level (${row.unit})`, type: 'number', min: 0, value: row.critical_level, readonly: levelsLocked,
+      hint: levelsLocked ? lockedHint : 'At or below this, the part shows as Critical. 0 = not set.' },
     { key: 'rate', label: 'Valuation rate per unit (₹)', type: 'number', min: 0, value: row.rate, span: 2,
       hint: 'Used for stock value. Updated automatically when a Stock In has a rate.' },
   ]);
   const msg = h('div');
   const dlg = openDialog({
-    title: `Stock levels & rate · ${row.part_no}`,
+    title: `${levelsLocked ? 'Rate' : 'Stock levels & rate'} · ${row.part_no}`,
     subtitle: row.part_name,
     body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } }, msg, form.el),
     actions: [button('Cancel', { onClick: () => dlg.close() }), button('Save', { kind: 'primary', onClick: save })],
@@ -121,9 +139,12 @@ async function openLevels(row) {
     const v = form.values();
     dlg.setBusy(true);
     try {
-      await api.put(`/api/inventory/${row.part_id}/settings`, { min_level: v.min_level ?? 0, critical_level: v.critical_level ?? 0, rate: v.rate ?? 0 });
+      const body = levelsLocked
+        ? { rate: v.rate ?? 0 }
+        : { min_level: v.min_level ?? 0, critical_level: v.critical_level ?? 0, rate: v.rate ?? 0 };
+      await api.put(`/api/inventory/${row.part_id}/settings`, body);
       dlg.close();
-      toast(`${row.part_no} levels saved`);
+      toast(levelsLocked ? `${row.part_no} rate saved` : `${row.part_no} levels saved`);
       notifyChanged('inventory');
     } catch (err) {
       dlg.setBusy(false);
@@ -175,20 +196,22 @@ export async function render(root, params, query) {
     title: 'Inventory',
     subtitle: 'Stock on hand for every active part.',
     actions: [
-      button('Import stock count', {
+      can.count() ? button('Import stock count', {
         iconName: 'upload',
         onClick: () =>
           openImportDialog({
             title: 'Import stock count',
             endpoint: '/api/inventory/import',
-            help: 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Optional columns Rate, Low Level and Critical Level update those settings too. Use it for opening stock.',
+            help: can.levels()
+              ? 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Optional columns Rate, Low Level and Critical Level update those settings too. Use it for opening stock.'
+              : 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Needed columns: Part No. and Counted Qty. Leave out Rate and level columns.',
             summary: (r) => `${r.adjusted} adjusted, ${r.unchanged} unchanged, ${r.settings_updated} settings updated`,
             onDone: () => notifyChanged('inventory'),
           }),
-      }),
+      }) : null,
       button('Export', { iconName: 'download', onClick: () => api.download('/api/inventory/export', 'inventory.xlsx') }),
-      button('Stock In', { kind: 'primary', iconName: 'stockIn', onClick: () => openStockIn() }),
-    ],
+      can.stockIn() ? button('Stock In', { kind: 'primary', iconName: 'stockIn', onClick: () => openStockIn() }) : null,
+    ].filter(Boolean),
   });
 
   // summary figures
@@ -215,8 +238,10 @@ export async function render(root, params, query) {
       { key: 'unit', label: 'Unit' },
       { key: 'min_level', label: 'Low level', align: 'num', render: (r) => (r.min_level ? num(r.min_level) : '—') },
       { key: 'critical_level', label: 'Critical level', align: 'num', render: (r) => (r.critical_level ? num(r.critical_level) : '—') },
-      { key: 'rate', label: 'Rate', align: 'num', render: (r) => money(r.rate) },
-      { key: 'value', label: 'Value', align: 'num', render: (r) => money(r.value) },
+      ...(can.seeMoney() ? [
+        { key: 'rate', label: 'Rate', align: 'num', render: (r) => money(r.rate) },
+        { key: 'value', label: 'Value', align: 'num', render: (r) => money(r.value) },
+      ] : []),
       { key: 'stock_status', label: 'Status', render: (r) => stockChip(r.stock_status, r.stock_status_label),
         sortValue: (r) => ({ out: 0, critical: 1, low: 2, ok: 3 })[r.stock_status] },
       {
@@ -224,13 +249,14 @@ export async function render(root, params, query) {
         label: '',
         render: (r) =>
           h('div', {},
-            iconButton('stockIn', 'Stock In', () => openStockIn(r.part_id)),
+            can.stockIn() ? iconButton('stockIn', 'Stock In', () => openStockIn(r.part_id)) : null,
             iconButton('more', 'More actions', (e) =>
               openPopMenu(e.currentTarget, [
-                { label: 'Adjust stock (count)', icon: 'scale', onClick: () => openAdjust(r) },
-                { label: 'Levels & rate', icon: 'sliders', onClick: () => openLevels(r) },
+                can.count() ? { label: 'Adjust stock (count)', icon: 'scale', onClick: () => openAdjust(r) } : null,
+                can.levels() ? { label: 'Levels & rate', icon: 'sliders', onClick: () => openLevels(r) } : null,
+                !can.levels() && can.rate() ? { label: 'Rate', icon: 'sliders', onClick: () => openLevels(r) } : null,
                 { label: 'Stock movements', icon: 'history', onClick: () => openHistory(r) },
-              ]),
+              ].filter(Boolean)),
             ),
           ),
       },
@@ -240,7 +266,7 @@ export async function render(root, params, query) {
     sort: { key: 'part_no', dir: 1 },
     onRowClick: (r) => openHistory(r),
     empty: (q, total) => (total ? emptyState('No parts match', 'Try a different search or filter.') : emptyState('No parts yet', 'Create parts in Part Master first.')),
-    footer: (visible) => {
+    footer: !can.seeMoney() ? undefined : (visible) => {
       const value = visible.reduce((s, r) => s + r.value, 0);
       return h('tr', {}, h('td', { colspan: '8', text: `Total value (${plural(visible.length, 'part')} shown)` }), h('td', { class: 'num', text: money(value) }), h('td'), h('td'));
     },
@@ -286,7 +312,9 @@ export async function render(root, params, query) {
     }, h('div', { class: 'kpi-label', text: label }), h('div', { class: 'kpi-value', text: value2 }), h('div', { class: 'kpi-foot', text: foot }));
     const pick = (s) => () => { status = s; statusSelect.value = s; tab = 'stock'; renderTabs(); applyFilter(); };
     figs.replaceChildren(
-      tile('Stock value', money(value), `${plural(rows.length, 'active part')}`, 'kpi-accent', pick('')),
+      can.seeMoney()
+        ? tile('Stock value', money(value), `${plural(rows.length, 'active part')}`, 'kpi-accent', pick(''))
+        : tile('Active parts', num(rows.length, 0), 'All parts in stock list', 'kpi-accent', pick('')),
       tile('Low', num(c.low, 0), 'At or below low level', 'kpi-low', pick('low')),
       tile('Critical', num(c.critical, 0), 'At or below critical level', 'kpi-crit', pick('critical')),
       tile('Out of stock', num(c.out, 0), 'Nothing on hand', 'kpi-out', pick('out')),

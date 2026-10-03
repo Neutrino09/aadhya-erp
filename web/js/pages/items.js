@@ -1,6 +1,7 @@
 // Module → Item Master Data: producible items and their component lines
 // (Sr. No. | Part No. | Component Name | Material | Qty | Unit | Rate/nos | Cost | Remark).
 import { api, notifyChanged } from '../api.js';
+import { session } from '../session.js';
 import { store } from '../store.js';
 import { openColumnsDialog } from '../ui/columns.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
@@ -333,7 +334,7 @@ export async function render(root, params) {
       h('label', { class: 'check' }, inactiveBox, 'Show inactive lines'),
       h('div', { class: 'spacer' }),
       count,
-      button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('item_line', 'Item Master Data') }),
+      session.is('owner') ? button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('item_line', 'Item Master Data') }) : null,  // a setting: owner only
       button('Import', {
         iconName: 'upload',
         onClick: () =>
