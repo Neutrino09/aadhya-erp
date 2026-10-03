@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..permissions import SALES
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
 from ..models import Sale
 from ..schemas import SaleIn
@@ -35,7 +37,7 @@ def list_sales(limit: int = Query(500, ge=1, le=5000), db: Session = Depends(get
 
 
 @router.post("", status_code=201, dependencies=[Depends(SALES)])
-def create_sale(body: SaleIn, db: Session = Depends(get_write_db)):
+def create_sale(body: SaleIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     sale = sales.post_sale(
         db,
         doc_date=body.doc_date or today(),
@@ -46,6 +48,11 @@ def create_sale(body: SaleIn, db: Session = Depends(get_write_db)):
         reference=body.reference,
         note=body.note,
     )
+    audit.log(db, "sale.create", f"Sale {sale.number}: {trail.qty(sale.qty)} × {sale.part.part_no} to "
+              f"{sale.party.party_name} at {trail.money(sale.rate)} = {trail.money(sale.amount)}", entity_id=sale.id,
+              details={"number": sale.number, "party_code": sale.party.party_code, "part_no": sale.part.part_no,
+                       "qty": sale.qty, "rate": sale.rate, "amount": sale.amount, "doc_date": sale.doc_date,
+                       "reference": sale.reference})
     db.commit()
     return sale_out(_load(db, sale.id))
 

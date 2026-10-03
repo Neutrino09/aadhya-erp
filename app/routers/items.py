@@ -8,6 +8,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..permissions import MASTER_READ, MASTER_WRITE
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Item, ItemLine, ProductionOrder
 from ..schemas import ItemCreate, ItemLineIn, ItemUpdate, StatusIn
@@ -34,6 +36,11 @@ IMPORT_COLUMNS = {
 }
 # Rows without a Part No. whose name starts like this are totals (e.g. "Sum (active lines)"), not components.
 SKIP_PREFIXES = ("sum", "total", "grandtotal", "subtotal")
+
+
+LINE_FIELDS = ("sr_no", "part_id", "component_name", "material", "qty", "rate", "remark", "status", "extra")
+LINE_LABELS = {"sr_no": "Sr. No.", "part_id": "Part", "component_name": "Component Name", "material": "Material",
+               "qty": "Qty", "rate": "Rate/nos", "remark": "Remark", "status": "Status", "extra": "Extra columns"}
 
 
 def _load(db: Session, item_id: int) -> Item:
@@ -76,7 +83,7 @@ def list_items(db: Session = Depends(get_db)):
 
 
 @router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])
-def create_item(body: ItemCreate, db: Session = Depends(get_write_db)):
+def create_item(body: ItemCreate, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     part = masters.get_part(db, body.part_id)
     if part.status != ACTIVE:
         raise Invalid(f"{part.part_no} is inactive in Part Master")
@@ -84,6 +91,9 @@ def create_item(body: ItemCreate, db: Session = Depends(get_write_db)):
         raise Conflict(f"{part.part_no} already has Item Master Data")
     item = Item(part_id=part.id, notes=body.notes)
     db.add(item)
+    db.flush()
+    audit.log(db, "item.create", f"Created Item Master Data for {part.part_no} · {part.part_name}", entity_id=item.id,
+              details={"part_no": part.part_no})
     db.commit()
     return item_out(_load(db, item.id), with_lines=True)
 
@@ -94,30 +104,36 @@ def get_item(item_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/{item_id}", dependencies=[Depends(MASTER_WRITE)])
-def update_item(item_id: int, body: ItemUpdate, db: Session = Depends(get_write_db)):
+def update_item(item_id: int, body: ItemUpdate, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
+    before = trail.snapshot(item, ("notes", "status"))
     if body.notes is not None:
         item.notes = body.notes
     if body.status is not None:
         item.status = body.status
+    diff = trail.changed(before, item)
+    audit.log(db, "item.update", f"Edited item {item.part.part_no}: {trail.changed_text(diff, {'notes': 'Notes', 'status': 'Status'})}",
+              entity_id=item.id, details={"changed": diff})
     db.commit()
     return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
 
 
 @router.delete("/{item_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
-def delete_item(item_id: int, db: Session = Depends(get_write_db)):
+def delete_item(item_id: int, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
     if _produced(db, item_id):
         raise Conflict(f"{item.part.part_no} has production posted, so it can't be deleted. Set it to Inactive instead.")
     in_sets = sets.sets_with_item(db, item.id)
     if in_sets:
         raise Conflict(f"{item.part.part_no} is in set {', '.join(in_sets)}. Remove it from the set first (Production Planning, Sets).")
+    part_no = item.part.part_no
     db.delete(item)
+    audit.log(db, "item.delete", f"Deleted Item Master Data for {part_no}", entity_id=item_id, details={"part_no": part_no})
     db.commit()
 
 
 @router.post("/{item_id}/lines", status_code=201, dependencies=[Depends(MASTER_WRITE)])
-def add_line(item_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)):
+def add_line(item_id: int, body: ItemLineIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
     part = _line_part(db, item, body.part_id)
     line = ItemLine(
@@ -132,6 +148,10 @@ def add_line(item_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)
         extra=clean_extra(db, "item_line", body.extra),
     )
     db.add(line)
+    db.flush()
+    audit.log(db, "item.line_add", f"{item.part.part_no}: added component {part.part_no} · {line.component_name}, "
+              f"qty {trail.qty(line.qty)}, rate {trail.money(line.rate)}", entity_id=item.id,
+              details={"line_id": line.id, "part_no": part.part_no, **trail.snapshot(line, LINE_FIELDS)})
     db.commit()
     return line_out(db.execute(select(ItemLine).where(ItemLine.id == line.id).options(selectinload(ItemLine.part))).scalar_one())
 
@@ -146,9 +166,12 @@ def _get_line(db: Session, item_id: int, line_id: int) -> ItemLine:
 
 
 @router.put("/{item_id}/lines/{line_id}", dependencies=[Depends(MASTER_WRITE)])
-def update_line(item_id: int, line_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)):
+def update_line(
+    item_id: int, line_id: int, body: ItemLineIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)
+):
     item = _load(db, item_id)
     line = _get_line(db, item_id, line_id)
+    before = trail.snapshot(line, LINE_FIELDS)
     part = _line_part(db, item, body.part_id, current_part_id=line.part_id)
     line.part_id = part.id
     line.sr_no = body.sr_no or line.sr_no
@@ -158,22 +181,34 @@ def update_line(item_id: int, line_id: int, body: ItemLineIn, db: Session = Depe
     line.rate = q4(body.rate)
     line.remark = body.remark
     line.extra = clean_extra(db, "item_line", body.extra, line.extra)
+    diff = trail.changed(before, line)
+    audit.log(db, "item.line_edit", f"{item.part.part_no}: edited component {part.part_no}: "
+              f"{trail.changed_text(diff, LINE_LABELS)}", entity_id=item.id,
+              details={"line_id": line.id, "part_no": part.part_no, "changed": diff})
     db.commit()
     return line_out(_get_line(db, item_id, line_id))
 
 
 @router.post("/{item_id}/lines/{line_id}/status", dependencies=[Depends(MASTER_WRITE)])
-def set_line_status(item_id: int, line_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
+def set_line_status(
+    item_id: int, line_id: int, body: StatusIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)
+):
     line = _get_line(db, item_id, line_id)
+    old = line.status
     line.status = body.status
+    audit.log(db, "item.line_status", f"Component {line.part.part_no} in item {item_id}: {old} -> {body.status}",
+              entity_id=item_id, details={"line_id": line.id, "part_no": line.part.part_no, "status": [old, body.status]})
     db.commit()
     return line_out(_get_line(db, item_id, line_id))
 
 
 @router.delete("/{item_id}/lines/{line_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
-def delete_line(item_id: int, line_id: int, db: Session = Depends(get_write_db)):
+def delete_line(item_id: int, line_id: int, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     line = _get_line(db, item_id, line_id)
+    details = {"line_id": line.id, "part_no": line.part.part_no, **trail.snapshot(line, LINE_FIELDS)}
     db.delete(line)
+    audit.log(db, "item.line_delete", f"Removed component {details['part_no']} from item {item_id}", entity_id=item_id,
+              details=details)
     db.commit()
 
 
@@ -215,6 +250,7 @@ async def import_lines(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
     create_missing_parts: bool = Query(False),
+    audit: Audit = Depends(auditor),
     db: Session = Depends(get_write_db),
 ):
     item = _load(db, item_id)
@@ -332,6 +368,10 @@ async def import_lines(
     if dry_run or errors:
         db.rollback()
     else:
+        audit.log(db, "item.import", f"{item.part.part_no}: imported component list '{file.filename}': {created} new, "
+                  f"{updated} updated, {unchanged} unchanged, {parts_created} new parts", entity_id=item.id,
+                  details={"file": file.filename, "rows": len(rows), "created": created, "updated": updated,
+                           "unchanged": unchanged, "parts_created": parts_created, "skipped": skipped})
         db.commit()
     return import_result(
         dry_run=dry_run,

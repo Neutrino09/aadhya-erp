@@ -347,3 +347,33 @@ class LoginAttempt(Base):
     # SHA-256 of the browser's device cookie, so a browser that logged in before is recognised.
     device_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AuditEntry(Base):
+    """Who did what, and when. Written in the same transaction as the change it describes.
+
+    Never changed or deleted: the database refuses UPDATE and DELETE on this table (triggers made by
+    migration 0005), so not even a bug in the app can rewrite it.
+    """
+
+    __tablename__ = "audit_log"
+    __table_args__ = (
+        Index("ix_audit_log_at", "at"),
+        Index("ix_audit_log_user_at", "user_id", "at"),
+        Index("ix_audit_log_area_at", "area", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    # Who: the login, plus its name and role at that moment (kept even if they change later).
+    # No user for changes made on the server itself (python -m app.create_owner).
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    username: Mapped[str] = mapped_column(String(40), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    # What: area (stock, production, sale, part, party, item, set, user, login, settings) and action.
+    area: Mapped[str] = mapped_column(String(20), nullable=False)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    entity_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")

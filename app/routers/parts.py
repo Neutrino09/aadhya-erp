@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..permissions import ANYONE, MASTER_WRITE, CurrentUser, current_user, sees_money
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Inventory, Item, ItemLine, Part, StockTransaction
 from ..schemas import PartIn, StatusIn
@@ -27,6 +29,8 @@ IMPORT_COLUMNS = {
     "status": ["Status"],
 }
 LABELS = {"part_name": "Part Name", "unit": "Unit", "category": "Category"}
+PART_FIELDS = ("part_no", "part_name", "description", "category", "unit", "status", "extra")
+LABELS_ALL = {**LABELS, "part_no": "Part No.", "description": "Description", "status": "Status", "extra": "Extra columns"}
 
 
 @router.get("", dependencies=[Depends(ANYONE)])
@@ -39,7 +43,7 @@ def list_parts(db: Session = Depends(get_db)):
 
 
 @router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])
-def create_part(body: PartIn, db: Session = Depends(get_write_db)):
+def create_part(body: PartIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     part = masters.create_part(
         db,
         part_no=body.part_no,
@@ -50,6 +54,8 @@ def create_part(body: PartIn, db: Session = Depends(get_write_db)):
         status=body.status,
         extra=body.extra,
     )
+    audit.log(db, "part.create", f"Created part {part.part_no} · {part.part_name} ({part.category}, {part.unit})",
+              entity_id=part.id, details=trail.snapshot(part, PART_FIELDS))
     db.commit()
     return part_out(part, part.inventory, False)
 
@@ -79,6 +85,7 @@ def export_parts(user: CurrentUser = Depends(current_user), db: Session = Depend
 async def import_parts(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
+    audit: Audit = Depends(auditor),
     db: Session = Depends(get_write_db),
 ):
     content = await file.read()
@@ -137,6 +144,9 @@ async def import_parts(
     if dry_run or errors:
         db.rollback()
     else:
+        audit.log(db, "part.import", f"Imported Part Master file '{file.filename}': {created} new, {updated} updated, "
+                  f"{unchanged} unchanged", details={"file": file.filename, "rows": len(rows), "created": created,
+                                                    "updated": updated, "unchanged": unchanged})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, created=created, updated=updated, unchanged=unchanged
@@ -182,25 +192,35 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/{part_id}", dependencies=[Depends(MASTER_WRITE)])
-def update_part(part_id: int, body: PartIn, db: Session = Depends(get_write_db)):
+def update_part(part_id: int, body: PartIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     part = masters.get_part(db, part_id)
+    before = trail.snapshot(part, PART_FIELDS)
     data = body.model_dump()
     data["unit"] = normalize_unit(data["unit"])
     masters.update_part(db, part, data)
+    diff = trail.changed(before, part)
+    audit.log(db, "part.update", f"Edited part {part.part_no}: {trail.changed_text(diff, LABELS_ALL)}",
+              entity_id=part.id, details={"changed": diff})
     db.commit()
     return part_out(part, part.inventory, masters.part_in_use(db, part.id))
 
 
 @router.post("/{part_id}/status", dependencies=[Depends(MASTER_WRITE)])
-def set_part_status(part_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
+def set_part_status(part_id: int, body: StatusIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     part = masters.get_part(db, part_id)
+    old = part.status
     part.status = body.status
+    audit.log(db, "part.status", f"Part {part.part_no}: {old} -> {body.status}", entity_id=part.id,
+              details={"status": [old, body.status]})
     db.commit()
     return part_out(part, part.inventory, masters.part_in_use(db, part.id))
 
 
 @router.delete("/{part_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
-def delete_part(part_id: int, db: Session = Depends(get_write_db)):
+def delete_part(part_id: int, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     part = masters.get_part(db, part_id)
+    details = trail.snapshot(part, PART_FIELDS)
     masters.delete_part(db, part)
+    audit.log(db, "part.delete", f"Deleted part {details['part_no']} · {details['part_name']}", entity_id=part_id,
+              details=details)
     db.commit()

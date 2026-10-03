@@ -21,6 +21,7 @@ from . import __version__, auth, database, migrate, seed
 from .config import WEB_DIR, settings
 from .models import OWNER
 from .permissions import NOT_ALLOWED, SAFE_DOWNLOADS, CurrentUser, hide_money_and_customers, sees_money
+from .routers import audit as audit_routes
 from .routers import auth as auth_routes
 from .routers import inventory, items, meta, parties, parts, production, sales, sets
 from .schemas import FIELD_LABELS
@@ -193,6 +194,7 @@ async def validation_handler(_request: Request, exc: RequestValidationError):
 
 app.include_router(auth_routes.router)
 app.include_router(auth_routes.users_router)
+app.include_router(audit_routes.router)
 for module in (meta, parts, parties, items, inventory, production, sets, sales):
     app.include_router(module.router)
 

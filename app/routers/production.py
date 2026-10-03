@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..permissions import PRODUCTION, PRODUCTION_READ
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
 from ..models import ProductionLine, ProductionOrder
 from ..schemas import ProductionCheckIn, ProductionIn
@@ -38,10 +40,13 @@ def check(body: ProductionCheckIn, db: Session = Depends(get_db)):
 
 
 @router.post("", status_code=201, dependencies=[Depends(PRODUCTION)])
-def post(body: ProductionIn, db: Session = Depends(get_write_db)):
-    order = production.post_production(
-        db, item_id=body.item_id, qty=body.qty, doc_date=body.doc_date or today(), note=body.note
-    )
+def post(body: ProductionIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
+    doc_date = body.doc_date or today()
+    order = production.post_production(db, item_id=body.item_id, qty=body.qty, doc_date=doc_date, note=body.note)
+    audit.log(db, "production.item", f"Recorded {order.number}: {trail.qty(order.qty)} × {order.part.part_no} "
+              f"for {doc_date.isoformat()}", entity_id=order.id,
+              details={"number": order.number, "part_no": order.part.part_no, "qty": order.qty,
+                       "doc_date": doc_date, "note": body.note})
     db.commit()
     return production_out(_load(db, order.id), with_lines=True)
 

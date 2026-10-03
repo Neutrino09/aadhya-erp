@@ -92,6 +92,7 @@ STOCK_IN = allow(OWNER, ACCOUNTS, FLOOR)             # Floor without a rate
 STOCK_COUNT = allow(OWNER, FLOOR)                    # count corrections and the stock-count import
 STOCK_SETTINGS = allow(OWNER, ACCOUNTS)              # Accounts: the rate only, not the levels
 SETTINGS = allow(OWNER)                              # custom columns
+AUDIT = allow(OWNER)                                 # the audit trail
 
 
 def sees_money(user: CurrentUser) -> bool:

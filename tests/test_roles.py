@@ -82,6 +82,8 @@ EXPECTED = {
     ("GET", "/api/sales"): {O, A},
     ("GET", "/api/sales/{sale_id}"): {O, A},
     ("POST", "/api/sales"): {O, A},
+    # Audit trail
+    ("GET", "/api/audit"): {O},
     # Users
     ("GET", "/api/users"): {O},
     ("POST", "/api/users"): {O},

@@ -235,6 +235,12 @@ Everyone has their own user name and password. Nothing in the app (except the lo
 
 Until the app is online with HTTPS (Phase 1), keep it on the office network: no port forwarding on the router.
 
+### Audit trail
+
+Every change is recorded with who did it, when, and from which address. That covers stock in, count corrections, imports, levels and rates, production, sets, sales, parts, parties, item lists, columns, users, logins and password changes. Edits record the old and the new value.
+
+The owner reads the trail from the user menu → **Audit trail**, filtered by person, area, date or text. Nobody can change or delete it: the database itself refuses. Changes made on the server with `python -m app.create_owner` are recorded as "server".
+
 ## 8. Adding fields
 
 - **Without code**: the **Columns** button on Part Master, Party Master and Item Master Data

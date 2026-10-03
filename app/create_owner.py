@@ -21,7 +21,7 @@ import sys
 
 from sqlalchemy import select
 
-from . import auth, database, migrate
+from . import audit, auth, database, migrate
 from .config import settings
 from .models import OWNER, User
 from .services import users
@@ -77,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
             existing.role = OWNER
             auth.end_all_sessions(db, existing.id)
             auth.clear_attempts(db, existing.username_key)
+            audit.write(db, action="user.reset", user_id=None, username=audit.SERVER, entity_id=existing.id,
+                        summary=f"On the server: new password for {existing.username}, login switched on"
+                        + (f", made owner (was {was})" if was != OWNER else ""),
+                        details={"username": existing.username, "role_before": was})
             db.commit()
             print(f"New password set for {existing.username}. Every browser where they were logged in is logged out.")
             if was != OWNER:
@@ -90,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
         user = users.create_user(
             db, username=username, full_name=args.name, role=OWNER, password=_ask_password(username), must_change=False
         )
+        audit.write(db, action="user.create", user_id=None, username=audit.SERVER, entity_id=user.id,
+                    summary=f"On the server: created owner {user.username} ({user.full_name})",
+                    details={"username": user.username, "full_name": user.full_name, "role": OWNER})
         db.commit()
         print(f"Owner '{user.username}' created. Log in at the app's address with this user name and password.")
         return 0

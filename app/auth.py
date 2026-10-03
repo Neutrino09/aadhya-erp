@@ -229,7 +229,8 @@ def _token_hash(token: str) -> str:
 def authenticate(
     db: Session, username: str, password: str, ip: str, user_agent: str, device_token: str | None = None
 ) -> tuple[User, str]:
-    """Check a login and start a session. Returns the user and the token for the cookie. Commits.
+    """Check a login and start a session. Returns the user and the token for the cookie. A wrong login is
+    committed here (the try must count); a good one is left for the caller to commit.
 
     `device_token` is the browser's device cookie (the caller makes one when the browser has none);
     a good login remembers it, so this browser gets past the name-wide lock later."""
@@ -252,7 +253,7 @@ def authenticate(
     db.add(UserSession(token_hash=_token_hash(token), user_id=user.id, created_at=now, last_seen_at=now,
                        ip=ip[:64], user_agent=user_agent[:255]))
     user.last_login_at = now
-    db.commit()
+    db.flush()  # the caller commits, together with the audit record of this login
     return user, token
 
 

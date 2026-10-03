@@ -52,3 +52,10 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - FORWARDED_ALLOW_IPS="*" on App Platform: its load balancer has no fixed address, and the app can't be reached except through it.
 - Floor and Viewer see a sale's stock movement as "Dispatch", with the quantity and date but no customer, sale number or price (Aadish, 3 Oct 2026).
 - Custom columns (the Columns button) are hidden from Floor and Viewer for now, because any of them could hold a price. That covers the screen, the API and the Part Master export. (Claude Code, after review; see OPEN_QUESTIONS.md.)
+
+## 3 Oct 2026 (Phase 1, task 3: audit trail; technical choices by Claude Code)
+- One audit_log table, written in the same database transaction as the change it describes, so there is never a change without its record or a record without its change.
+- Nothing can change or delete it: PostgreSQL triggers refuse UPDATE, DELETE and TRUNCATE. It is kept forever.
+- Each entry stores the user, plus their name and role at that moment, the area, a plain-words summary, details (old and new values for edits), the time and the network address. Passwords are never recorded.
+- Trial runs of imports (Check) and refused actions (Insufficient Stock, no permission) record nothing, because nothing changed.
+- Only the owner can read it.

@@ -11,6 +11,8 @@ from ..models import FLOOR, OWNER
 from ..permissions import (
     ANYONE, STOCK_COUNT, STOCK_IN, STOCK_SETTINGS, CurrentUser, NotAllowed, current_user, sees_money,
 )
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, Inventory, Part, StockTransaction
 from ..schemas import AdjustIn, LevelsIn, ReceiptIn
@@ -64,33 +66,52 @@ def list_transactions(
 
 
 @router.post("/receipt", status_code=201, dependencies=[Depends(STOCK_IN)])
-def stock_in(body: ReceiptIn, user: CurrentUser = Depends(current_user), db: Session = Depends(get_write_db)):
+def stock_in(
+    body: ReceiptIn, user: CurrentUser = Depends(current_user), audit: Audit = Depends(auditor),
+    db: Session = Depends(get_write_db),
+):
     if body.rate is not None and not sees_money(user):
         raise NotAllowed("Leave the rate empty: the owner or accounts enter rates.")
-    stock.receive(
+    doc_date = body.doc_date or today()
+    row = stock.receive(
         db,
         part_id=body.part_id,
         qty=body.qty,
         rate=body.rate,
-        doc_date=body.doc_date or today(),
+        doc_date=doc_date,
         reference=body.reference,
         note=body.note,
     )
+    part = stock.get_part(db, body.part_id)
+    rate_text = f", rate {trail.money(body.rate)}" if body.rate is not None else ""
+    ref_text = f", invoice/GRN {body.reference}" if body.reference else ""
+    audit.log(db, "stock.in", f"Stock In: +{trail.qty(q4(body.qty))} {part.unit} {part.part_no} · {part.part_name}"
+              f"{ref_text}{rate_text}. Now {trail.qty(row.qty_on_hand)} on hand", entity_id=part.id,
+              details={"part_no": part.part_no, "qty": q4(body.qty), "rate": body.rate, "reference": body.reference,
+                       "doc_date": doc_date, "balance_after": row.qty_on_hand, "note": body.note})
     db.commit()
     return _row(db, body.part_id)
 
 
 @router.post("/adjust", dependencies=[Depends(STOCK_COUNT)])
-def adjust_stock(body: AdjustIn, db: Session = Depends(get_write_db)):
-    _, delta = stock.adjust(
+def adjust_stock(body: AdjustIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
+    row, delta = stock.adjust(
         db, part_id=body.part_id, counted_qty=body.counted_qty, reason=body.reason, doc_date=body.doc_date or today()
     )
+    part = stock.get_part(db, body.part_id)
+    audit.log(db, "stock.count", f"Count correction {part.part_no} · {part.part_name}: counted "
+              f"{trail.qty(row.qty_on_hand)} {part.unit} ({'+' if delta > 0 else ''}{trail.qty(delta)}). Reason: {body.reason}",
+              entity_id=part.id, details={"part_no": part.part_no, "counted": row.qty_on_hand, "change": delta,
+                                          "reason": body.reason})
     db.commit()
     return {**_row(db, body.part_id), "adjusted_by": float(delta)}
 
 
 @router.put("/{part_id}/settings", dependencies=[Depends(STOCK_SETTINGS)])
-def set_levels(part_id: int, body: LevelsIn, user: CurrentUser = Depends(current_user), db: Session = Depends(get_write_db)):
+def set_levels(
+    part_id: int, body: LevelsIn, user: CurrentUser = Depends(current_user), audit: Audit = Depends(auditor),
+    db: Session = Depends(get_write_db),
+):
     min_level, critical_level = body.min_level, body.critical_level
     if user.role != OWNER:  # Accounts: the rate only. Levels sent back unchanged with the form are fine,
         current = db.get(Inventory, part_id)  # but are never written (so a level the owner just saved stays)
@@ -99,7 +120,15 @@ def set_levels(part_id: int, body: LevelsIn, user: CurrentUser = Depends(current
             if given is not None and q4(given) != q4(getattr(current, name, 0) if current else 0):
                 raise NotAllowed("Only the owner can change the low and critical levels.")
         min_level = critical_level = None
-    stock.set_levels(db, part_id=part_id, min_level=min_level, critical_level=critical_level, rate=body.rate)
+    part = stock.get_part(db, part_id)
+    existing = db.get(Inventory, part_id)
+    fields = ("min_level", "critical_level", "rate")
+    before = trail.snapshot(existing, fields) if existing else {f: "0" for f in fields}
+    row = stock.set_levels(db, part_id=part_id, min_level=min_level, critical_level=critical_level, rate=body.rate)
+    diff = trail.changed(before, row)
+    audit.log(db, "stock.settings", f"{part.part_no} · {part.part_name}: "
+              f"{trail.changed_text(diff, {'min_level': 'Low level', 'critical_level': 'Critical level', 'rate': 'Rate'})}",
+              entity_id=part.id, details={"part_no": part.part_no, "changed": diff})
     db.commit()
     return _row(db, part_id)
 
@@ -146,12 +175,14 @@ async def import_stock_count(
     dry_run: bool = Query(True),
     reason: str = Query("Stock count import", max_length=120),
     user: CurrentUser = Depends(current_user),
+    audit: Audit = Depends(auditor),
     db: Session = Depends(get_write_db),
 ):
     """Set on-hand quantities from a count sheet (and optionally rates and levels)."""
     content = await file.read()
     rows = read_table(file.filename or "", content, IMPORT_COLUMNS, "part_no")
     adjusted = unchanged = settings_updated = 0
+    counted_changes: list[dict] = []
     errors: list[dict] = []
     seen: dict[str, int] = {}
     doc_date = today()
@@ -193,6 +224,7 @@ async def import_stock_count(
             if counted is not None:
                 _, delta = stock.adjust(db, part_id=part.id, counted_qty=q4(counted), reason=reason, doc_date=doc_date)
                 if delta != 0:
+                    counted_changes.append({"part_no": part.part_no, "counted": q4(counted), "change": delta})
                     adjusted += 1
                 else:
                     unchanged += 1
@@ -201,6 +233,10 @@ async def import_stock_count(
     if dry_run or errors:
         db.rollback()
     else:
+        audit.log(db, "stock.import", f"Imported stock count '{file.filename}': {adjusted} adjusted, {unchanged} unchanged, "
+                  f"{settings_updated} settings updated. Reason: {reason}",
+                  details={"file": file.filename, "reason": reason, "rows": len(rows), "adjusted": adjusted,
+                           "unchanged": unchanged, "settings_updated": settings_updated, "changes": counted_changes})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, adjusted=adjusted, unchanged=unchanged,

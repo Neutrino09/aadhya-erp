@@ -23,6 +23,7 @@ const ROUTES = {
   production: { load: () => import('./pages/production.js'), menu: 'module', title: 'Production Planning', roles: ['owner', 'accounts', 'floor'] },
   sales: { load: () => import('./pages/sales.js'), menu: 'sales', title: 'Sales', roles: MONEY },
   users: { load: () => import('./pages/users.js'), menu: '', title: 'Users', roles: ['owner'] },
+  audit: { load: () => import('./pages/audit.js'), menu: '', title: 'Audit trail', roles: ['owner'] },
 };
 
 const MENU = [
@@ -169,6 +170,7 @@ function userMenu(user) {
     { label: `${user.username} · ${ROLE_LABELS[user.role]}`, icon: 'party', disabled: true },
     'sep',
     user.role === 'owner' ? { label: 'Users', icon: 'party', onClick: () => { location.hash = '#/users'; } } : null,
+    user.role === 'owner' ? { label: 'Audit trail', icon: 'history', onClick: () => { location.hash = '#/audit'; } } : null,
     { label: 'Change password', icon: 'edit', onClick: () => openPasswordDialog() },
     { label: 'Log out', icon: 'power', onClick: logOut },
   ].filter(Boolean)));

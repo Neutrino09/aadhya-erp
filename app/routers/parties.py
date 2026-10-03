@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..permissions import PARTIES
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Party
 from ..schemas import EMAIL_RE, PHONE_RE, PartyIn, StatusIn
@@ -17,6 +19,11 @@ from ..services.tabular import read_table, text, write_xlsx
 from ._common import check_code, import_result, xlsx_response
 
 router = APIRouter(prefix="/api/parties", tags=["Party Master"])
+
+PARTY_FIELDS = ("party_code", "party_name", "party_type", "contact_person", "phone", "email", "status", "extra")
+PARTY_LABELS = {"party_code": "Party Code", "party_name": "Party Name", "party_type": "Party Type",
+                "contact_person": "Contact Person", "phone": "Phone", "email": "Email", "status": "Status",
+                "extra": "Extra columns"}
 
 IMPORT_COLUMNS = {
     "party_code": ["Party Code", "Code", "Customer Code", "Vendor Code"],
@@ -37,8 +44,10 @@ def list_parties(db: Session = Depends(get_db)):
 
 
 @router.post("", status_code=201, dependencies=[Depends(PARTIES)])
-def create_party(body: PartyIn, db: Session = Depends(get_write_db)):
+def create_party(body: PartyIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     party = masters.create_party(db, body.model_dump())
+    audit.log(db, "party.create", f"Created party {party.party_code} · {party.party_name} ({party.party_type})",
+              entity_id=party.id, details=trail.snapshot(party, PARTY_FIELDS))
     db.commit()
     return party_out(party, False)
 
@@ -68,6 +77,7 @@ def export_parties(db: Session = Depends(get_db)):
 async def import_parties(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
+    audit: Audit = Depends(auditor),
     db: Session = Depends(get_write_db),
 ):
     content = await file.read()
@@ -125,6 +135,9 @@ async def import_parties(
     if dry_run or errors:
         db.rollback()
     else:
+        audit.log(db, "party.import", f"Imported Party Master file '{file.filename}': {created} new, {updated} updated, "
+                  f"{unchanged} unchanged", details={"file": file.filename, "rows": len(rows), "created": created,
+                                                    "updated": updated, "unchanged": unchanged})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, created=created, updated=updated, unchanged=unchanged
@@ -138,23 +151,33 @@ def get_party(party_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/{party_id}", dependencies=[Depends(PARTIES)])
-def update_party(party_id: int, body: PartyIn, db: Session = Depends(get_write_db)):
+def update_party(party_id: int, body: PartyIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     party = masters.get_party(db, party_id)
+    before = trail.snapshot(party, PARTY_FIELDS)
     masters.update_party(db, party, body.model_dump())
+    diff = trail.changed(before, party)
+    audit.log(db, "party.update", f"Edited party {party.party_code}: {trail.changed_text(diff, PARTY_LABELS)}",
+              entity_id=party.id, details={"changed": diff})
     db.commit()
     return party_out(party, party.id in masters.used_party_ids(db))
 
 
 @router.post("/{party_id}/status", dependencies=[Depends(PARTIES)])
-def set_party_status(party_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
+def set_party_status(party_id: int, body: StatusIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     party = masters.get_party(db, party_id)
+    old = party.status
     party.status = body.status
+    audit.log(db, "party.status", f"Party {party.party_code}: {old} -> {body.status}", entity_id=party.id,
+              details={"status": [old, body.status]})
     db.commit()
     return party_out(party, party.id in masters.used_party_ids(db))
 
 
 @router.delete("/{party_id}", status_code=204, dependencies=[Depends(PARTIES)])
-def delete_party(party_id: int, db: Session = Depends(get_write_db)):
+def delete_party(party_id: int, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     party = masters.get_party(db, party_id)
+    details = trail.snapshot(party, PARTY_FIELDS)
     masters.delete_party(db, party)
+    audit.log(db, "party.delete", f"Deleted party {details['party_code']} · {details['party_name']}",
+              entity_id=party_id, details=details)
     db.commit()

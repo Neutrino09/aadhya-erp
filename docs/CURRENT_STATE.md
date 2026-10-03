@@ -56,7 +56,11 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   - Every /api/ route names who may use it (app/permissions.py). tests/test_roles.py holds the full who-may-do-what table and checks it against the code and over HTTP.
   - Floor and Viewer get every answer filtered of money, sales and customer fields.
   - The screens show only what each role can use.
-- Next: task 3 (audit trail). Hosting is decided (DigitalOcean); deployment comes after task 3.
+- Task 3 (3 Oct 2026), audit trail: built, waiting for the tester's and reviewer's reports.
+  - Migration 0005 adds audit_log, written in the same transaction as each change. Database triggers refuse UPDATE, DELETE and TRUNCATE on it.
+  - Every route that changes data records itself, and a test enforces that.
+  - The owner reads it on the Audit trail page.
+- Next: deployment to DigitalOcean (waiting on Aadish's account, code location and GoDaddy access).
 - Must-do before the first Phase 3 (sales/GST) route, from the review of task 2: build the answers for Floor and Viewer without money in the first place, instead of relying only on the key-name filter. Serializers take a money flag, and the dashboard doesn't query sales for those roles. New GST fields (taxable_value, cgst, igst, balance_due) would not be caught by the filter's list.
 - Must-dos when the app goes online (from the reviews of task 1):
   - Set COOKIE_SECURE=true.

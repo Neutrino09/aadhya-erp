@@ -548,6 +548,26 @@ async def main():
                 await pg.locator(".login-card").wait_for()
             ok("Accounts (7 screens) and Viewer (3 screens, no ₹) open everything in their menus with no refused request")
 
+            # ---- Audit trail: the owner sees who did what
+            await pg.get_by_label("User name").fill(OWNER)
+            await pg.get_by_label("Password").fill(OWNER_PASSWORD)
+            await pg.locator(".login-form .btn.primary").click()
+            await pg.locator(".user-btn", has_text="Test Owner").wait_for()
+            await pg.click(".user-btn")
+            await pg.click(".popmenu button:has-text('Audit trail')")
+            await pg.locator(".page-title", has_text="Audit trail").wait_for()
+            await pg.locator("td", has_text="Recorded 1 × T2-SET").first.wait_for()
+            await pg.locator("td", has_text="Ravi Kumar logged in").first.wait_for()
+            await pg.get_by_label("Person").select_option(label="Ravi Kumar (ravi)")
+            await pg.locator("td", has_text="Recorded 1 × T2-SET").wait_for(state="detached")
+            whos = await pg.locator("table.data tbody tr td:nth-child(2) .cell-main").all_inner_texts()
+            assert whos and set(whos) == {"ravi"}, whos
+            await pg.locator("table.data tbody tr").first.click()
+            await dlg.wait_for()  # a read-only dialog: nothing to type, so no need to wait for focus
+            assert "ravi" in await dlg.inner_text()
+            await pg.keyboard.press("Escape")
+            ok(f"Audit trail: owner sees the set recording and logins; filtered to Ravi shows only his {len(whos)} entries")
+
             # 409s are the expected refusals above (duplicate Part No., sale beyond stock);
             # 401s are the login screen asking who you are (before logging in, the wrong password)
             unexpected = [e for e in errors if "status of 409" not in e and "status of 401" not in e]

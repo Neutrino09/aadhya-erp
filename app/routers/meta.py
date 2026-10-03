@@ -10,8 +10,10 @@ from ..config import settings
 from ..permissions import (
     ANYONE, MASTER_READ, NOT_ALLOWED, PARTIES, SETTINGS, CurrentUser, NotAllowed, current_user, sees_money,
 )
+from .. import audit as trail
+from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
-from ..models import Part
+from ..models import CustomField, Part
 from ..schemas import FieldIn, FieldUpdate
 from ..services import dashboard
 from ..services.fields import ENTITIES, create_field, field_out, list_fields, update_field
@@ -62,15 +64,27 @@ def get_fields(entity: str = Query(...), user: CurrentUser = Depends(current_use
     return [field_out(f) for f in list_fields(db, entity)]
 
 
+FIELD_FIELDS = ("entity", "field_key", "label", "field_type", "active", "sort_order")
+
+
 @router.post("/fields", status_code=201, dependencies=[Depends(SETTINGS)])
-def add_field(body: FieldIn, db: Session = Depends(get_write_db)):
+def add_field(body: FieldIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     field = create_field(db, entity=body.entity, label=body.label, field_type=body.type)
+    db.flush()
+    audit.log(db, "settings.column_add", f"Added column '{field.label}' ({field.field_type}) to {ENTITIES.get(field.entity, field.entity)}",
+              entity_id=field.id, details=trail.snapshot(field, FIELD_FIELDS))
     db.commit()
     return field_out(field)
 
 
 @router.put("/fields/{field_id}", dependencies=[Depends(SETTINGS)])
-def edit_field(field_id: int, body: FieldUpdate, db: Session = Depends(get_write_db)):
+def edit_field(field_id: int, body: FieldUpdate, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
+    existing = db.get(CustomField, field_id)
+    before = trail.snapshot(existing, FIELD_FIELDS) if existing else {}
     field = update_field(db, field_id, label=body.label, active=body.active, sort_order=body.sort_order)
+    diff = trail.changed(before, field)
+    audit.log(db, "settings.column_edit", f"Column '{field.label}' in {ENTITIES.get(field.entity, field.entity)}: "
+              f"{trail.changed_text(diff, {'label': 'Name', 'active': 'Shown', 'sort_order': 'Order'})}",
+              entity_id=field.id, details={"changed": diff})
     db.commit()
     return field_out(field)
