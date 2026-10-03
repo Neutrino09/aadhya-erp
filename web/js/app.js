@@ -216,10 +216,14 @@ async function route() {
 // ---------- start: log in first ----------
 let started = false;
 
-function showLogin(notice) {
-  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
-  closeMenus();
-  renderSeq += 1;  // a screen still loading must not draw over the login
+const LOGGED_OUT_NOTE = 'aadhya-logged-out';
+
+function showLogin() {
+  let notice;
+  try {
+    notice = sessionStorage.getItem(LOGGED_OUT_NOTE) ? 'You were logged out. Log in again to carry on.' : undefined;
+    sessionStorage.removeItem(LOGGED_OUT_NOTE);
+  } catch { /* storage blocked: no notice */ }
   // A fresh page after logging in: no data from the previous person stays in memory.
   renderLogin(view, { notice, onDone: () => location.reload() });
 }
@@ -239,9 +243,12 @@ function startApp(user) {
 }
 
 document.addEventListener('aadhya:login-required', () => {
-  showLogin(started ? 'You were logged out. Log in again to carry on.' : undefined);
+  if (!started) { showLogin(); return; }
+  // Logged out while using the app (expired, switched off, password reset elsewhere): reload, so no screen,
+  // dialog or menu with the previous person's data stays open above the login.
   started = false;
-  window.removeEventListener('hashchange', route);
+  try { sessionStorage.setItem(LOGGED_OUT_NOTE, '1'); } catch { /* storage blocked: no notice */ }
+  location.reload();
 });
 document.addEventListener('aadhya:password-required', () => location.reload());
 

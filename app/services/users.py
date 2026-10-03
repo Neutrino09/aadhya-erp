@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import auth
@@ -66,9 +66,11 @@ def list_users(db: Session) -> list[User]:
 
 
 def _other_active_owners(db: Session, user_id: int) -> int:
-    return db.execute(
-        select(func.count()).select_from(User).where(User.role == OWNER, User.is_active.is_(True), User.id != user_id)
-    ).scalar_one()
+    """Counted with the owners' rows locked (PostgreSQL), so two owners can't remove each other at the same moment."""
+    owners = db.execute(
+        select(User.id).where(User.role == OWNER, User.is_active.is_(True)).order_by(User.id).with_for_update()
+    ).scalars().all()
+    return sum(1 for owner_id in owners if owner_id != user_id)
 
 
 def create_user(db: Session, *, username: str, full_name: str, role: str, password: str, must_change: bool = True) -> User:
@@ -114,6 +116,7 @@ def reset_password(db: Session, user: User, password: str) -> User:
     user.must_change_password = True
     user.updated_at = utcnow()
     auth.end_all_sessions(db, user.id)
+    auth.clear_attempts(db, user.username_key)  # a fresh start after a lock-out
     db.flush()
     return user
 
@@ -121,6 +124,7 @@ def reset_password(db: Session, user: User, password: str) -> User:
 def change_own_password(db: Session, user: User, *, current: str, new: str, ip: str, keep_token: str | None) -> User:
     """A person changes their own password. Other logged-in browsers of theirs are logged out."""
     now = utcnow()
+    auth.serialize_logins(db, user.username_key)
     auth.check_not_locked(db, user.username_key, ip, now)
     if not auth.verify_password(current, user.password_hash):
         auth.record_attempt(db, user.username_key, ip, False, now)

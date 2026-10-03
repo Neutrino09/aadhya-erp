@@ -9,9 +9,14 @@ only its SHA-256 is stored, so a copy of the database can't be used to log in. A
 ends after SESSION_IDLE_DAYS without use, SESSION_MAX_DAYS after login, at logout, or
 when the person's password is changed or reset or their login is switched off.
 
-Wrong passwords: after LOCK_AFTER wrong tries for one user name within LOCK_MINUTES, that
-user name is locked for LOCK_MINUTES; one address gets IP_LOCK_AFTER wrong tries across
-all user names. The tries are kept in the database, so a restart doesn't reset them.
+Wrong passwords (kept in the database, so a restart doesn't reset them), within LOCK_MINUTES:
+- LOCK_AFTER wrong tries for one user name from one address: that address waits for that name.
+  Someone guessing elsewhere can't lock a person out of their own phone or PC this way.
+- IP_LOCK_AFTER wrong tries from one address across all names: that address waits.
+- NAME_LOCK_AFTER wrong tries for one name from all addresses together: that name waits. This
+  stops guessing spread over many addresses; it needs that many addresses to trigger.
+A password reset (owner in the app, or `python -m app.create_owner --reset`) clears the count.
+Each password check costs 32 MB and some CPU, so at most HASH_SLOTS run at the same moment.
 """
 from __future__ import annotations
 
@@ -19,9 +24,10 @@ import base64
 import hashlib
 import hmac
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -32,6 +38,7 @@ COOKIE_NAME = "aadhya_session"
 
 LOCK_AFTER = 5
 IP_LOCK_AFTER = 30
+NAME_LOCK_AFTER = 50
 LOCK_MINUTES = 15
 ATTEMPTS_KEPT_DAYS = 7
 TOUCH_EVERY = timedelta(minutes=5)  # how often last_seen_at is written (not on every request)
@@ -41,6 +48,7 @@ PASSWORD_MAX = 128
 
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**15, 8, 1
 _SCRYPT_MAXMEM = 64 * 1024 * 1024
+HASH_SLOTS = threading.BoundedSemaphore(4)
 
 
 class LoginFailed(AppError):
@@ -59,9 +67,10 @@ def _b64(raw: bytes) -> str:
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, maxmem=_SCRYPT_MAXMEM, dklen=32
-    )
+    with HASH_SLOTS:
+        digest = hashlib.scrypt(
+            password.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, maxmem=_SCRYPT_MAXMEM, dklen=32
+        )
     return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${_b64(salt)}${_b64(digest)}"
 
 
@@ -71,10 +80,11 @@ def verify_password(password: str, stored: str) -> bool:
         if scheme != "scrypt":
             return False
         expected = base64.b64decode(digest)
-        actual = hashlib.scrypt(
-            password.encode("utf-8"), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
-            maxmem=_SCRYPT_MAXMEM, dklen=len(expected),
-        )
+        with HASH_SLOTS:
+            actual = hashlib.scrypt(
+                password.encode("utf-8"), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
+                maxmem=_SCRYPT_MAXMEM, dklen=len(expected),
+            )
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(actual, expected)
@@ -120,16 +130,28 @@ def _last_success(db: Session, username_key: str) -> datetime | None:
     return aware(last) if last else None
 
 
+def serialize_logins(db: Session, username_key: str) -> None:
+    """On PostgreSQL, one login check per user name at a time, until commit: tries sent at the same
+    moment can't all slip past the count before any of them is recorded."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": "aadhya-login:" + username_key})
+
+
 def check_not_locked(db: Session, username_key: str, ip: str, now: datetime) -> None:
     window = now - timedelta(minutes=LOCK_MINUTES)
     since = max(window, _last_success(db, username_key) or window)  # a good login clears the count for that name
-    if _failures_since(db, since, username_key=username_key) >= LOCK_AFTER:
-        raise TooManyTries(
-            f"Too many wrong passwords for this user name. Wait {LOCK_MINUTES} minutes and try again, "
-            "or ask the owner to reset your password."
-        )
+    wait = f"Wait {LOCK_MINUTES} minutes and try again"
+    if _failures_since(db, since, username_key=username_key, ip=ip) >= LOCK_AFTER:
+        raise TooManyTries(f"Too many wrong passwords for this user name. {wait}, or ask the owner to reset your password.")
     if ip and _failures_since(db, window, ip=ip) >= IP_LOCK_AFTER:
-        raise TooManyTries(f"Too many wrong passwords from this network. Wait {LOCK_MINUTES} minutes and try again.")
+        raise TooManyTries(f"Too many wrong passwords from this network. {wait}.")
+    if _failures_since(db, since, username_key=username_key) >= NAME_LOCK_AFTER:
+        raise TooManyTries(f"Too many wrong passwords for this user name. {wait}, or ask the owner to reset your password.")
+
+
+def clear_attempts(db: Session, username_key: str) -> None:
+    """After a password reset the person starts with a clean count."""
+    db.execute(delete(LoginAttempt).where(LoginAttempt.username_key == username_key))
 
 
 def record_attempt(db: Session, username_key: str, ip: str, success: bool, now: datetime) -> None:
@@ -147,22 +169,31 @@ def authenticate(db: Session, username: str, password: str, ip: str, user_agent:
     """Check a login and start a session. Returns the user and the token for the cookie. Commits."""
     now = utcnow()
     key = username.strip().lower()
+    serialize_logins(db, key)
     check_not_locked(db, key, ip, now)
     user = db.execute(select(User).where(User.username_key == key)).scalar_one_or_none() if key else None
     good = verify_password(password, user.password_hash if user else _DUMMY_HASH) and user is not None
+    # A switched-off login gets the same answer as a wrong password: it doesn't tell an ex-employee
+    # that their old password still works.
+    good = good and user.is_active
     record_attempt(db, key, ip, good, now)
     if not good:
         db.commit()
         raise LoginFailed("Wrong user name or password.")
-    if not user.is_active:
-        db.commit()
-        raise LoginFailed("This login is switched off. Ask the owner to switch it on again.")
+    _delete_expired_sessions(db, now)
     token = secrets.token_urlsafe(32)
     db.add(UserSession(token_hash=_token_hash(token), user_id=user.id, created_at=now, last_seen_at=now,
                        ip=ip[:64], user_agent=user_agent[:255]))
     user.last_login_at = now
     db.commit()
     return user, token
+
+
+def _delete_expired_sessions(db: Session, now: datetime) -> None:
+    db.execute(delete(UserSession).where(
+        (UserSession.last_seen_at < now - timedelta(days=settings.session_idle_days))
+        | (UserSession.created_at < now - timedelta(days=settings.session_max_days))
+    ))
 
 
 def session_user(db: Session, token: str | None) -> tuple[UserSession, User] | None:

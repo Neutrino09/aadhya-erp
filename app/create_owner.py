@@ -4,8 +4,13 @@
     .venv/bin/python -m app.create_owner --username amitjain --reset     (forgot the password)
 
 It asks for the password twice (nothing is shown while typing). There is no default
-password. For scripts, the password can come from the environment variable OWNER_PASSWORD.
+password. For scripts, the password can come from the environment variable OWNER_PASSWORD
+(set it for that one command only; never write it into .env, where it would stay on disk).
 Run it on the computer or server where the app runs; it uses DATABASE_URL from .env.
+
+--reset is the way back in when nothing else works: it also clears the wrong-password lock,
+switches the login on, and makes the person an owner again (for example if the last owner was
+switched off by mistake).
 """
 from __future__ import annotations
 
@@ -47,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create the first owner login, or reset an owner's password.")
     parser.add_argument("--username", required=True, help="the owner's user name, e.g. amitjain")
     parser.add_argument("--name", default="", help="full name shown in the app (new owner only)")
-    parser.add_argument("--reset", action="store_true", help="give an existing owner a new password and switch the login on")
+    parser.add_argument("--reset", action="store_true",
+                        help="new password for an existing user, who becomes an active owner; clears the wrong-password lock")
     args = parser.parse_args(argv)
 
     url = settings.require_database_url()
@@ -57,14 +63,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         existing = db.execute(select(User).where(User.username_key == args.username.strip().lower())).scalar_one_or_none()
         if args.reset:
-            if existing is None or existing.role != OWNER:
-                raise SystemExit(f"There is no owner called '{args.username}'.")
+            if existing is None:
+                raise SystemExit(f"There is no user called '{args.username}'.")
+            was = existing.role
             existing.password_hash = auth.hash_password(_ask_password(existing.username))
             existing.must_change_password = False
             existing.is_active = True
+            existing.role = OWNER
             auth.end_all_sessions(db, existing.id)
+            auth.clear_attempts(db, existing.username_key)
             db.commit()
             print(f"New password set for {existing.username}. Every browser where they were logged in is logged out.")
+            if was != OWNER:
+                print(f"{existing.username} was '{was}' and is now an owner.")
             return 0
         if existing is not None:
             raise SystemExit(f"'{existing.username}' already exists. Use --reset to give them a new password.")

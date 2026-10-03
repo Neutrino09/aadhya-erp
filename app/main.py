@@ -34,6 +34,8 @@ async def lifespan(_app: FastAPI):
         migrate.upgrade(database.state.url)
     except OperationalError as exc:  # server off, wrong password, missing database: say so in plain words
         raise database.DatabaseUnavailable(database.explain(database.state.url, exc)) from None
+    if not settings.cookie_secure:
+        log.warning("COOKIE_SECURE is false: fine on the Mac, but set COOKIE_SECURE=true once the app is online with HTTPS.")
     if settings.auto_seed:
         seeded = seed.seed_if_empty()
         if seeded:
@@ -75,22 +77,38 @@ async def guard(request: Request, call_next):
     # Changes must come from the app itself (blocks cross-site form posts, login included).
     if is_api and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         if request.headers.get("x-requested-with") != CLIENT_HEADER:
-            return JSONResponse({"detail": "Request blocked: open the app in the browser and try again."}, 403)
+            return _with_headers(JSONResponse({"detail": "Request blocked: open the app in the browser and try again."}, 403))
     if is_api and path not in PUBLIC_API:
         try:
             user = await run_in_threadpool(_lookup, request.cookies.get(auth.COOKIE_NAME))
         except OperationalError as exc:
             return await database_unavailable_handler(request, exc)
         if user is None:
-            return JSONResponse({"detail": "Please log in.", "login_required": True}, 401)
+            return _with_headers(JSONResponse({"detail": "Please log in.", "login_required": True}, 401))
         if user.must_change_password and path not in TEMPORARY_PASSWORD_API:
-            return JSONResponse(
+            return _with_headers(JSONResponse(
                 {"detail": "Choose a new password before using the app.", "password_change_required": True}, 403
-            )
+            ))
         request.state.user = user
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store" if is_api else "no-cache"
+    _security_headers(response)
     return response
+
+
+def _with_headers(response):
+    response.headers["Cache-Control"] = "no-store"
+    _security_headers(response)
+    return response
+
+
+def _security_headers(response) -> None:
+    """No framing of the app by other sites, no content-type guessing, no app addresses leaked to other sites."""
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if settings.cookie_secure:  # online behind HTTPS: browsers must always use HTTPS for this address
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
 
 
 @app.exception_handler(AppError)
