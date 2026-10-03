@@ -1,9 +1,11 @@
 """Browser check of the real UI on a fresh database (the T2 starter data loads on start).
 
-It starts the app on a spare port, then clicks through: Part Create (with
+It starts the app on a spare port, creates an owner login, then clicks through: the login
+screen (wrong password, then right), Part Create (with
 validation and a duplicate), Party Create, stock-count import, Stock In,
 production (allowed and blocked), sales (blocked and saved), the Home
-dashboard, delete rules, a custom column and Excel export.
+dashboard, delete rules, a custom column, Excel export, and Users (the owner adds a floor
+user, who logs in with the temporary password and must choose their own).
 
     pip install playwright && playwright install chromium
     python tests/ui_check.py
@@ -15,6 +17,7 @@ Options (environment variables):
     CHROMIUM_PATH          use this Chromium instead of Playwright's own
 """
 import asyncio
+import http.cookiejar
 import json
 import os
 import re
@@ -35,6 +38,10 @@ BASE = f"http://127.0.0.1:{PORT}"
 DATABASE_URL = os.getenv("UI_CHECK_DATABASE_URL", "")
 
 passed = []
+SHOT = {}  # the browser page, for a screenshot when a step fails
+OWNER, OWNER_PASSWORD = "owner", "ui-check-owner-pass"
+JAR = http.cookiejar.CookieJar()
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(JAR))
 
 
 def ok(msg):
@@ -43,14 +50,14 @@ def ok(msg):
 
 
 def get(path):
-    with urllib.request.urlopen(BASE + path) as r:
+    with OPENER.open(BASE + path) as r:
         return json.loads(r.read())
 
 
 def post(path, body):
     req = urllib.request.Request(BASE + path, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "X-Requested-With": "aadhya-erp"})
-    with urllib.request.urlopen(req) as r:
+    with OPENER.open(req) as r:
         return json.loads(r.read())
 
 
@@ -68,7 +75,7 @@ async def main():
             conn.execute(text("DROP SCHEMA public CASCADE"))
             conn.execute(text("CREATE SCHEMA public"))
         engine.dispose()
-    env = {**os.environ, "DATABASE_URL": url, "AUTO_SEED": "true", "APP_USERNAME": "", "APP_PASSWORD": ""}
+    env = {**os.environ, "DATABASE_URL": url, "AUTO_SEED": "true", "COOKIE_SECURE": "false"}
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(PORT), "--log-level", "warning"],
         cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -82,6 +89,11 @@ async def main():
                 if server.poll() is not None:
                     sys.exit("The app didn't start:\n" + server.stdout.read().decode())
                 time.sleep(0.25)
+        subprocess.run(
+            [sys.executable, "-m", "app.create_owner", "--username", OWNER, "--name", "Test Owner"],
+            cwd=ROOT, env={**env, "OWNER_PASSWORD": OWNER_PASSWORD}, check=True, capture_output=True,
+        )
+        post("/api/auth/login", {"username": OWNER, "password": OWNER_PASSWORD})
         # ---- fresh database: seed loaded
         parts = get("/api/parts")
         items = get("/api/items")
@@ -108,6 +120,7 @@ async def main():
             browser = await p.chromium.launch(executable_path=chromium) if chromium else await p.chromium.launch()
             ctx = await browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
             pg = await ctx.new_page()
+            SHOT["page"] = pg
             errors = []
             pg.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
             pg.on("console", lambda m: errors.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
@@ -121,6 +134,19 @@ async def main():
                 await pg.locator(".toast", has_text=text).first.wait_for(timeout=5000)
 
             dlg = pg.locator(".dialog").last
+
+            # ---- Login screen: nothing shows before logging in
+            await goto("home")
+            await pg.locator(".login-card").wait_for()
+            assert await pg.locator("#menu").is_hidden()
+            await pg.get_by_label("User name").fill(OWNER)
+            await pg.get_by_label("Password").fill("not-the-password")
+            await pg.locator(".login-form .btn.primary").click()
+            await pg.locator(".login-card .strip.error", has_text="Wrong user name or password").wait_for()
+            await pg.get_by_label("Password").fill(OWNER_PASSWORD)
+            await pg.locator(".login-form .btn.primary").click()
+            await pg.locator(".user-btn", has_text="Test Owner").wait_for()
+            ok("login screen: wrong password refused, right password opens the app")
 
             # ---- Home on an empty stock
             await goto("home")
@@ -382,11 +408,56 @@ async def main():
             await pg.keyboard.press("Escape")
             ok("Sets: a new set is created and deleted; the recorded T2-SET can't be deleted")
 
-            # 409s are the expected refusals above (duplicate Part No., sale beyond stock)
-            unexpected = [e for e in errors if "status of 409" not in e]
+            # ---- Users: the owner adds a floor user; they log in and must choose their own password
+            await pg.click(".user-btn")
+            await pg.click(".popmenu button:has-text('Users')")
+            await pg.locator(".page-title", has_text="Users").wait_for()
+            await pg.click(".page-actions button:has-text('Add user')")
+            await dlg.wait_for()
+            await dlg.get_by_label("User name").fill("ravi")
+            await dlg.get_by_label("Full name").fill("Ravi Kumar")
+            await dlg.get_by_label("Role").select_option("floor")
+            temporary = await dlg.get_by_label("Temporary password").input_value()
+            assert len(temporary) >= 10, temporary
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            shown = pg.locator(".dialog", has_text="Ravi Kumar added")
+            await shown.wait_for()
+            assert temporary in await shown.inner_text()
+            await shown.locator(".btn.primary").click()
+            await pg.locator("tr", has_text="ravi").locator(".chip", has_text="Waiting for first login").wait_for()
+
+            await pg.click(".user-btn")
+            await pg.click(".popmenu button:has-text('Log out')")
+            await pg.locator(".login-card").wait_for()
+            await pg.get_by_label("User name").fill("ravi")
+            await pg.get_by_label("Password").fill(temporary)
+            await pg.locator(".login-form .btn.primary").click()
+            await pg.locator(".login-title", has_text="Welcome, Ravi Kumar").wait_for()
+            await pg.get_by_label("Current password").fill(temporary)
+            await pg.get_by_label("New password", exact=True).fill("ravi-own-password")
+            await pg.get_by_label("Type the new password again").fill("ravi-own-password")
+            await pg.locator(".login-form .btn.primary").click()
+            await pg.locator(".user-btn", has_text="Ravi Kumar").wait_for()
+            await pg.click(".user-btn")
+            assert await pg.locator(".popmenu button:has-text('Users')").count() == 0  # owner-only entry hidden
+            await pg.click(".popmenu button:has-text('Log out')")
+            await pg.locator(".login-card").wait_for()
+            ok("Users: owner adds Ravi (Floor); Ravi logs in with the temporary password, chooses his own, logs out")
+
+            # 409s are the expected refusals above (duplicate Part No., sale beyond stock);
+            # 401s are the login screen asking who you are (before logging in, the wrong password)
+            unexpected = [e for e in errors if "status of 409" not in e and "status of 401" not in e]
             assert not unexpected, unexpected
-            ok(f"no unexpected browser errors ({len(errors)} expected 409 refusals logged)")
+            ok(f"no unexpected browser errors ({len(errors)} expected 401/409 refusals logged)")
             await browser.close()
+    except BaseException:
+        if SHOT.get("page"):
+            try:
+                await SHOT["page"].screenshot(path=str(SCR / "failure.png"), full_page=True)
+                print(f"Screenshot of the failing step: {SCR / 'failure.png'}", flush=True)
+            except Exception:  # noqa: BLE001 - the browser may already be gone
+                pass
+        raise
     finally:
         server.terminate()
         server.wait(timeout=10)

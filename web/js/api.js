@@ -1,4 +1,4 @@
-// JSON API client. Every change request carries the app header the server expects.
+// JSON API client. Every request carries the app header the server expects; the login cookie goes with it.
 export class ApiError extends Error {
   constructor(message, status, data = {}) {
     super(message);
@@ -33,6 +33,9 @@ async function request(method, path, body, { raw = false } = {}) {
     const data = type.includes('json') ? await res.json().catch(() => ({})) : {};
     const message =
       typeof data.detail === 'string' ? data.detail : data.detail?.message || `Something went wrong (error ${res.status})`;
+    // Logged out (expired, logged out elsewhere, switched off) or still on a temporary password: the shell takes over.
+    if (data.login_required) document.dispatchEvent(new CustomEvent('aadhya:login-required'));
+    if (data.password_change_required) document.dispatchEvent(new CustomEvent('aadhya:password-required'));
     throw new ApiError(message, res.status, data);
   }
   if (raw) return res;

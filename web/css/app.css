@@ -175,6 +175,31 @@ a { color: var(--accent); }
 .shell :focus-visible { outline-color: var(--shell-active); }
 .shell .dropdown :focus-visible { outline-color: var(--focus); }
 
+/* ---------- Login and user menu ---------- */
+body.signed-out .menu, body.signed-out .shell-right { display: none; }
+.user-btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px;
+  border: 0; border-radius: 999px; background: none; color: var(--shell-fg); font: inherit; cursor: pointer;
+}
+.user-btn:hover { background: var(--shell-hover); }
+.user-mark {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--shell-active); color: var(--shell-bg); font-weight: 700; font-size: 13px;
+}
+.user-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-wrap { min-height: calc(100vh - 64px); display: flex; align-items: center; justify-content: center; padding: 32px 16px; }
+.login-card {
+  width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow-card); padding: 28px 28px 22px;
+}
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.login-brand h1, .login-title { margin: 0; font-size: 21px; font-weight: 600; }
+.login-sub { margin: 6px 0 0; color: var(--ink-2); font-size: 13.5px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+.login-form .input { width: 100%; font-size: 16px; padding-top: 10px; padding-bottom: 10px; }
+.login-form .btn.primary { justify-content: center; padding-top: 11px; padding-bottom: 11px; font-size: 15px; }
+.login-foot { margin: 16px 0 0; color: var(--ink-3); font-size: 12.5px; text-align: center; }
+
 /* ---------- Page ---------- */
 .page-head {
   background: var(--surface);
@@ -575,7 +600,10 @@ table.data.dense th { padding: 9px 10px; }
   .shell { padding: 0 8px; gap: 2px; }
   .brand { padding-right: 8px; margin-right: 2px; }
   .brand > span:last-child { display: none; }
-  .shell-right > :not(.live), .live > span:last-child { display: none; }
+  .shell-right > :not(.live):not(#user-slot), .live > span:last-child, .user-name { display: none; }
+  .user-btn { padding: 4px; }
+  .login-wrap { padding: 20px 12px; align-items: flex-start; }
+  .login-card { padding: 22px 18px; }
   .menu-btn { padding: 0 9px; gap: 4px; }
   .menu-btn > svg:first-child { display: none; }
   .menu > li { position: static; }

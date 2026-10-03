@@ -1,9 +1,13 @@
-// App shell: top menu (Home | New | Module | Sales) and hash router.
+// App shell: login, top menu (Home | New | Module | Sales), user menu and hash router.
+import { api } from './api.js';
+import { session } from './session.js';
 import { store } from './store.js';
 import { h, icon, strip, button } from './ui/dom.js';
 import { date } from './ui/format.js';
+import { openPopMenu } from './ui/popmenu.js';
 import { openPartForm } from './pages/parts.js';
 import { openPartyForm } from './pages/parties.js';
+import { openPasswordDialog, renderLogin, renderPasswordChoice } from './pages/login.js';
 
 const ROUTES = {
   home: { load: () => import('./pages/home.js'), menu: 'home', title: 'Home' },
@@ -13,6 +17,7 @@ const ROUTES = {
   inventory: { load: () => import('./pages/inventory.js'), menu: 'module', title: 'Inventory' },
   production: { load: () => import('./pages/production.js'), menu: 'module', title: 'Production Planning' },
   sales: { load: () => import('./pages/sales.js'), menu: 'sales', title: 'Sales' },
+  users: { load: () => import('./pages/users.js'), menu: '', title: 'Users' },
 };
 
 const MENU = [
@@ -139,10 +144,27 @@ document.addEventListener('aadhya:net', (e) => {
   live.querySelector('span:last-child').textContent = e.detail.online ? 'Live' : 'Offline';
 });
 document.getElementById('today').textContent = date(new Date().toISOString().slice(0, 10));
-store.meta().then((m) => {
-  document.getElementById('company').textContent = m.company;
-  document.getElementById('version').textContent = `v${m.version}`;
-}).catch(() => {});
+
+const ROLE_LABELS = { owner: 'Owner', floor: 'Floor', accounts: 'Accounts', viewer: 'Viewer' };
+
+function userMenu(user) {
+  const btn = h('button', { class: 'user-btn', type: 'button', title: `${user.full_name} (${ROLE_LABELS[user.role]})`, 'aria-haspopup': 'true' },
+    h('span', { class: 'user-mark', 'aria-hidden': 'true', text: user.full_name.trim().charAt(0).toUpperCase() }),
+    h('span', { class: 'user-name', text: user.full_name }));
+  btn.addEventListener('click', () => openPopMenu(btn, [
+    { label: `${user.username} · ${ROLE_LABELS[user.role]}`, icon: 'party', disabled: true },
+    'sep',
+    user.role === 'owner' ? { label: 'Users', icon: 'party', onClick: () => { location.hash = '#/users'; } } : null,
+    { label: 'Change password', icon: 'edit', onClick: () => openPasswordDialog() },
+    { label: 'Log out', icon: 'power', onClick: logOut },
+  ].filter(Boolean)));
+  return btn;
+}
+
+async function logOut() {
+  try { await api.post('/api/auth/logout'); } catch { /* logged out anyway */ }
+  location.replace(location.pathname);  // back to the login screen, nothing of this session left in memory
+}
 
 // ---------- router ----------
 function parseHash() {
@@ -191,6 +213,54 @@ async function route() {
   }
 }
 
-window.addEventListener('hashchange', route);
-if (!location.hash) history.replaceState(null, '', '#/home');
-route();
+// ---------- start: log in first ----------
+let started = false;
+
+function showLogin(notice) {
+  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  closeMenus();
+  renderSeq += 1;  // a screen still loading must not draw over the login
+  // A fresh page after logging in: no data from the previous person stays in memory.
+  renderLogin(view, { notice, onDone: () => location.reload() });
+}
+
+function startApp(user) {
+  session.set(user);
+  document.body.classList.remove('signed-out');
+  document.getElementById('user-slot').replaceChildren(userMenu(user));
+  store.meta().then((m) => {
+    document.getElementById('company').textContent = m.company;
+    document.getElementById('version').textContent = `v${m.version}`;
+  }).catch(() => {});
+  started = true;
+  window.addEventListener('hashchange', route);
+  if (!location.hash) history.replaceState(null, '', '#/home');
+  route();
+}
+
+document.addEventListener('aadhya:login-required', () => {
+  showLogin(started ? 'You were logged out. Log in again to carry on.' : undefined);
+  started = false;
+  window.removeEventListener('hashchange', route);
+});
+document.addEventListener('aadhya:password-required', () => location.reload());
+
+async function boot() {
+  let me;
+  try {
+    me = await api.get('/api/auth/me');
+  } catch (err) {
+    if (err.status === 401) return;  // the login screen is already showing (aadhya:login-required)
+    view.replaceChildren(h('div', { class: 'page-body' },
+      strip('error', `Aadhya ERP couldn’t start: ${err.message}`),
+      h('div', {}, button('Try again', { kind: 'primary', iconName: 'refresh', onClick: () => location.reload() }))));
+    return;
+  }
+  if (me.must_change_password) {
+    renderPasswordChoice(view, me, { onDone: () => location.reload() });
+    return;
+  }
+  startApp(me);
+}
+
+boot();

@@ -214,12 +214,26 @@ is and set `DATABASE_URL` in the other computer's `.env` to point at it.
 | `COMPANY_NAME` | Name in the top bar |
 | `DATABASE_URL` | The PostgreSQL connection. Written by the first start; normally leave it alone |
 | `AUTO_SEED` | Load the T2 starter data when the database is empty (`true`/`false`) |
-| `APP_USERNAME`, `APP_PASSWORD` | Optional shared login for everyone. The browser asks for it when the app opens |
+| `SESSION_IDLE_DAYS`, `SESSION_MAX_DAYS` | A login lasts 14 days without use and 30 days at most, then the person logs in again |
+| `COOKIE_SECURE` | `true` once the app is online behind HTTPS; `false` on the Mac |
 | `PG_BIN_DIR` | Only if backups can't find `pg_dump`: the `bin` folder of your PostgreSQL install |
 | `POSTGRES_PASSWORD` | Docker only: the password of the built-in PostgreSQL |
 
-The login is a simple lock for the office network. Don't open the app to the internet
-(no port forwarding on the router); use a VPN if people need it from outside.
+### Logins
+
+Everyone has their own user name and password. Nothing in the app (except the login screen) opens without one.
+
+- **First owner** (once, on the computer or server where the app runs):
+  `.venv/bin/python -m app.create_owner --username amitjain --name "Aadish Jain"`. It asks for the
+  password twice. There is no default password.
+- **Everyone else**: the owner opens the user menu (top right) → **Users** → **Add user**, picks a role and
+  gives the person the temporary password shown. They choose their own password the first time they log in.
+- **Forgotten password**: the owner uses **Reset password** on the Users page. If the owner forgets their own:
+  `.venv/bin/python -m app.create_owner --username amitjain --reset`.
+- **Someone leaves**: **Switch off login** on the Users page. They are logged out at once; their past work stays.
+- Five wrong passwords in a row lock that user name for 15 minutes.
+
+Until the app is online with HTTPS (Phase 1), keep it on the office network: no port forwarding on the router.
 
 ## 8. Adding fields
 
@@ -232,7 +246,8 @@ The login is a simple lock for the office network. Don't open the app to the int
 
 ## 9. Limits of version 1.2
 
-- One shared login (or none); no separate users or permissions yet.
+- Every person has their own login, but the four roles (Owner, Floor, Accounts, Viewer) are not enforced yet:
+  everyone who logs in can do everything except manage users. Phase 1 adds the role rules.
 - A confirmed production run or sale can't be undone from the screen. Correct mistakes with
   Inventory → Adjust stock (it asks for a reason and is kept in the history).
 - Sales are single-line entries. Quotations, orders, invoices and customer history are marked "Later".
@@ -266,7 +281,10 @@ The login is a simple lock for the office network. Don't open the app to the int
 
 ```
 app/
-  main.py            app, login and request guard, error messages
+  main.py            app, request guard (login required under /api/), error messages
+  auth.py            passwords (scrypt), login sessions, wrong-password limit
+  permissions.py     who is asking: current_user, require_owner
+  create_owner.py    first owner / lost owner password (python -m app.create_owner)
   config.py          settings from environment / .env
   database.py        engines and sessions, plain-language connection errors
   setup_db.py        first-run database set-up and start-up check (python -m app.setup_db)
