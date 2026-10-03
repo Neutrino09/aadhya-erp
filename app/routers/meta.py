@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from .. import __version__
 from ..config import settings
+from ..permissions import ANYONE, MASTER_READ, NOT_ALLOWED, PARTIES, SETTINGS, CurrentUser, NotAllowed, current_user
 from ..database import get_db, get_write_db
 from ..models import Part
 from ..schemas import FieldIn, FieldUpdate
@@ -23,7 +24,7 @@ def health():
     return {"status": "ok", "version": __version__}
 
 
-@router.get("/meta")
+@router.get("/meta", dependencies=[Depends(ANYONE)])
 def meta(db: Session = Depends(get_db)):
     used_categories = [c for (c,) in db.execute(select(Part.category).distinct()) if c]
     used_units = [u for (u,) in db.execute(select(Part.unit).distinct()) if u]
@@ -40,24 +41,28 @@ def meta(db: Session = Depends(get_db)):
     }
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", dependencies=[Depends(ANYONE)])
 def get_dashboard(db: Session = Depends(get_db)):
     return dashboard.build(db)
 
 
-@router.get("/fields")
-def get_fields(entity: str = Query(...), db: Session = Depends(get_db)):
+@router.get("/fields", dependencies=[Depends(ANYONE)])
+def get_fields(entity: str = Query(...), user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+    # the columns of a list are visible to whoever may see that list
+    who = {"party": PARTIES, "item_line": MASTER_READ}.get(entity)
+    if who is not None and user.role not in who.roles:
+        raise NotAllowed(NOT_ALLOWED)
     return [field_out(f) for f in list_fields(db, entity)]
 
 
-@router.post("/fields", status_code=201)
+@router.post("/fields", status_code=201, dependencies=[Depends(SETTINGS)])
 def add_field(body: FieldIn, db: Session = Depends(get_write_db)):
     field = create_field(db, entity=body.entity, label=body.label, field_type=body.type)
     db.commit()
     return field_out(field)
 
 
-@router.put("/fields/{field_id}")
+@router.put("/fields/{field_id}", dependencies=[Depends(SETTINGS)])
 def edit_field(field_id: int, body: FieldUpdate, db: Session = Depends(get_write_db)):
     field = update_field(db, field_id, label=body.label, active=body.active, sort_order=body.sort_order)
     db.commit()

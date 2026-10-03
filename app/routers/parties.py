@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..permissions import PARTIES
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Party
 from ..schemas import EMAIL_RE, PHONE_RE, PartyIn, StatusIn
@@ -28,21 +29,21 @@ IMPORT_COLUMNS = {
 }
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(PARTIES)])
 def list_parties(db: Session = Depends(get_db)):
     used = masters.used_party_ids(db)
     parties = db.execute(select(Party).order_by(Party.party_code_key)).scalars()
     return [party_out(p, p.id in used) for p in parties]
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(PARTIES)])
 def create_party(body: PartyIn, db: Session = Depends(get_write_db)):
     party = masters.create_party(db, body.model_dump())
     db.commit()
     return party_out(party, False)
 
 
-@router.get("/export")
+@router.get("/export", dependencies=[Depends(PARTIES)])
 def export_parties(db: Session = Depends(get_db)):
     fields = list_fields(db, "party", active_only=True)
     headers = [
@@ -63,7 +64,7 @@ def export_parties(db: Session = Depends(get_db)):
     return xlsx_response(write_xlsx("Party Master", headers, rows), "party_master.xlsx")
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(PARTIES)])
 async def import_parties(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
@@ -130,13 +131,13 @@ async def import_parties(
     )
 
 
-@router.get("/{party_id}")
+@router.get("/{party_id}", dependencies=[Depends(PARTIES)])
 def get_party(party_id: int, db: Session = Depends(get_db)):
     party = masters.get_party(db, party_id)
     return party_out(party, party.id in masters.used_party_ids(db))
 
 
-@router.put("/{party_id}")
+@router.put("/{party_id}", dependencies=[Depends(PARTIES)])
 def update_party(party_id: int, body: PartyIn, db: Session = Depends(get_write_db)):
     party = masters.get_party(db, party_id)
     masters.update_party(db, party, body.model_dump())
@@ -144,7 +145,7 @@ def update_party(party_id: int, body: PartyIn, db: Session = Depends(get_write_d
     return party_out(party, party.id in masters.used_party_ids(db))
 
 
-@router.post("/{party_id}/status")
+@router.post("/{party_id}/status", dependencies=[Depends(PARTIES)])
 def set_party_status(party_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
     party = masters.get_party(db, party_id)
     party.status = body.status
@@ -152,7 +153,7 @@ def set_party_status(party_id: int, body: StatusIn, db: Session = Depends(get_wr
     return party_out(party, party.id in masters.used_party_ids(db))
 
 
-@router.delete("/{party_id}", status_code=204)
+@router.delete("/{party_id}", status_code=204, dependencies=[Depends(PARTIES)])
 def delete_party(party_id: int, db: Session = Depends(get_write_db)):
     party = masters.get_party(db, party_id)
     masters.delete_party(db, party)

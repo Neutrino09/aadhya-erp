@@ -4,6 +4,7 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from contextlib import asynccontextmanager
@@ -11,14 +12,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from . import __version__, auth, database, migrate, seed
 from .config import WEB_DIR, settings
-from .permissions import CurrentUser
+from .models import OWNER
+from .permissions import NOT_ALLOWED, CurrentUser, hide_money_and_customers, sees_money
 from .routers import auth as auth_routes
 from .routers import inventory, items, meta, parties, parts, production, sales, sets
 from .schemas import FIELD_LABELS
@@ -55,6 +57,8 @@ CLIENT_HEADER = "aadhya-erp"
 
 # Open without a login. Everything else under /api/ needs one.
 PUBLIC_API = {"/api/health", "/api/auth/login", "/api/auth/logout"}
+# The API description lists every route: for the owner only.
+OWNER_ONLY_API = {"/api/docs", "/api/openapi.json", "/api/docs/oauth2-redirect"}
 # What someone with a temporary password may do before choosing their own.
 TEMPORARY_PASSWORD_API = {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}
 
@@ -90,11 +94,27 @@ async def guard(request: Request, call_next):
             return _with_headers(JSONResponse(
                 {"detail": "Choose a new password before using the app.", "password_change_required": True}, 403
             ))
+        if path in OWNER_ONLY_API and user.role != OWNER:
+            return _with_headers(JSONResponse({"detail": NOT_ALLOWED}, 403))
         request.state.user = user
     response = await call_next(request)
+    user = getattr(request.state, "user", None)
+    if user is not None and not sees_money(user) and response.headers.get("content-type", "").startswith("application/json"):
+        response = await _without_money(response)
     response.headers["Cache-Control"] = "no-store" if is_api else "no-cache"
     _security_headers(response)
     return response
+
+
+async def _without_money(response):
+    """Floor and Viewer: the same answer without money, sales or customer fields (permissions.py)."""
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    try:
+        data = json.loads(body) if body else None
+    except ValueError:
+        return Response(body, status_code=response.status_code, headers=dict(response.headers))
+    headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
+    return JSONResponse(hide_money_and_customers(data), status_code=response.status_code, headers=headers)
 
 
 def _with_headers(response):

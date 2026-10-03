@@ -7,6 +7,10 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..models import FLOOR, OWNER
+from ..permissions import (
+    ANYONE, STOCK_COUNT, STOCK_IN, STOCK_SETTINGS, CurrentUser, NotAllowed, current_user, sees_money,
+)
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, Inventory, Part, StockTransaction
 from ..schemas import AdjustIn, LevelsIn, ReceiptIn
@@ -37,7 +41,7 @@ def _row(db: Session, part_id: int) -> dict:
     return inventory_row(part, part.inventory)
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(ANYONE)])
 def list_inventory(include_inactive: bool = False, db: Session = Depends(get_db)):
     stmt = select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id)
     if not include_inactive:
@@ -46,7 +50,7 @@ def list_inventory(include_inactive: bool = False, db: Session = Depends(get_db)
     return [inventory_row(part, inv) for part, inv in rows]
 
 
-@router.get("/transactions")
+@router.get("/transactions", dependencies=[Depends(ANYONE)])
 def list_transactions(
     part_id: Optional[int] = None,
     limit: int = Query(100, ge=1, le=1000),
@@ -59,8 +63,10 @@ def list_transactions(
     return [txn_out(t) for t in txns]
 
 
-@router.post("/receipt", status_code=201)
-def stock_in(body: ReceiptIn, db: Session = Depends(get_write_db)):
+@router.post("/receipt", status_code=201, dependencies=[Depends(STOCK_IN)])
+def stock_in(body: ReceiptIn, user: CurrentUser = Depends(current_user), db: Session = Depends(get_write_db)):
+    if body.rate is not None and not sees_money(user):
+        raise NotAllowed("Leave the rate empty: the owner or accounts enter rates.")
     stock.receive(
         db,
         part_id=body.part_id,
@@ -74,7 +80,7 @@ def stock_in(body: ReceiptIn, db: Session = Depends(get_write_db)):
     return _row(db, body.part_id)
 
 
-@router.post("/adjust")
+@router.post("/adjust", dependencies=[Depends(STOCK_COUNT)])
 def adjust_stock(body: AdjustIn, db: Session = Depends(get_write_db)):
     _, delta = stock.adjust(
         db, part_id=body.part_id, counted_qty=body.counted_qty, reason=body.reason, doc_date=body.doc_date or today()
@@ -83,15 +89,21 @@ def adjust_stock(body: AdjustIn, db: Session = Depends(get_write_db)):
     return {**_row(db, body.part_id), "adjusted_by": float(delta)}
 
 
-@router.put("/{part_id}/settings")
-def set_levels(part_id: int, body: LevelsIn, db: Session = Depends(get_write_db)):
+@router.put("/{part_id}/settings", dependencies=[Depends(STOCK_SETTINGS)])
+def set_levels(part_id: int, body: LevelsIn, user: CurrentUser = Depends(current_user), db: Session = Depends(get_write_db)):
+    if user.role != OWNER:  # Accounts: the rate only
+        current = db.get(Inventory, part_id)
+        for name in ("min_level", "critical_level"):
+            given = getattr(body, name)
+            if given is not None and q4(given) != q4(getattr(current, name, 0) if current else 0):
+                raise NotAllowed("Only the owner can change the low and critical levels.")
     stock.set_levels(db, part_id=part_id, min_level=body.min_level, critical_level=body.critical_level, rate=body.rate)
     db.commit()
     return _row(db, part_id)
 
 
-@router.get("/export")
-def export_inventory(db: Session = Depends(get_db)):
+@router.get("/export", dependencies=[Depends(ANYONE)])
+def export_inventory(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.execute(
         select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id).order_by(Part.part_no_key)
     ).all()
@@ -118,14 +130,20 @@ def export_inventory(db: Session = Depends(get_db)):
             r["critical_level"], r["rate"], r["value"], r["stock_status_label"], r["part_status"],
         ])
     total_row = ["", "Total stock value", "", "", "", "", "", "", round(total, 2), "", ""]
+    if not sees_money(user):  # Floor and Viewer: quantities only
+        money = {7, 8}  # Rate, Value
+        headers = [h for i, h in enumerate(headers) if i not in money]
+        data = [[v for i, v in enumerate(r) if i not in money] for r in data]
+        total_row = None
     return xlsx_response(write_xlsx("Inventory", headers, data, total_row=total_row), "inventory.xlsx")
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(STOCK_COUNT)])
 async def import_stock_count(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
     reason: str = Query("Stock count import", max_length=120),
+    user: CurrentUser = Depends(current_user),
     db: Session = Depends(get_write_db),
 ):
     """Set on-hand quantities from a count sheet (and optionally rates and levels)."""
@@ -151,6 +169,8 @@ async def import_stock_count(
             rate = number(rec.get("rate"), "Rate")
             min_level = number(rec.get("min_level"), "Low Level")
             critical_level = number(rec.get("critical_level"), "Critical Level")
+            if user.role == FLOOR and any(v is not None for v in (rate, min_level, critical_level)):
+                raise Invalid(f"{part_no}: leave Rate, Low Level and Critical Level empty. Floor imports counted quantities only")
             for label, value in (("Counted Qty", counted), ("Rate", rate), ("Low Level", min_level),
                                  ("Critical Level", critical_level)):
                 if value is not None and value < 0:

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..permissions import ANYONE, MASTER_WRITE
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Inventory, Item, ItemLine, Part, StockTransaction
 from ..schemas import PartIn, StatusIn
@@ -28,7 +29,7 @@ IMPORT_COLUMNS = {
 LABELS = {"part_name": "Part Name", "unit": "Unit", "category": "Category"}
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(ANYONE)])
 def list_parts(db: Session = Depends(get_db)):
     used = masters.used_part_ids(db)
     rows = db.execute(
@@ -37,7 +38,7 @@ def list_parts(db: Session = Depends(get_db)):
     return [part_out(part, inv, part.id in used) for part, inv in rows]
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])
 def create_part(body: PartIn, db: Session = Depends(get_write_db)):
     part = masters.create_part(
         db,
@@ -53,7 +54,7 @@ def create_part(body: PartIn, db: Session = Depends(get_write_db)):
     return part_out(part, part.inventory, False)
 
 
-@router.get("/export")
+@router.get("/export", dependencies=[Depends(ANYONE)])
 def export_parts(db: Session = Depends(get_db)):
     fields = list_fields(db, "part", active_only=True)
     headers = [
@@ -73,7 +74,7 @@ def export_parts(db: Session = Depends(get_db)):
     return xlsx_response(write_xlsx("Part Master", headers, rows), "part_master.xlsx")
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(MASTER_WRITE)])
 async def import_parts(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
@@ -141,7 +142,7 @@ async def import_parts(
     )
 
 
-@router.get("/{part_id}")
+@router.get("/{part_id}", dependencies=[Depends(ANYONE)])
 def get_part(part_id: int, db: Session = Depends(get_db)):
     part = masters.get_part(db, part_id)
     in_use = masters.part_in_use(db, part.id)
@@ -179,7 +180,7 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.put("/{part_id}")
+@router.put("/{part_id}", dependencies=[Depends(MASTER_WRITE)])
 def update_part(part_id: int, body: PartIn, db: Session = Depends(get_write_db)):
     part = masters.get_part(db, part_id)
     data = body.model_dump()
@@ -189,7 +190,7 @@ def update_part(part_id: int, body: PartIn, db: Session = Depends(get_write_db))
     return part_out(part, part.inventory, masters.part_in_use(db, part.id))
 
 
-@router.post("/{part_id}/status")
+@router.post("/{part_id}/status", dependencies=[Depends(MASTER_WRITE)])
 def set_part_status(part_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
     part = masters.get_part(db, part_id)
     part.status = body.status
@@ -197,7 +198,7 @@ def set_part_status(part_id: int, body: StatusIn, db: Session = Depends(get_writ
     return part_out(part, part.inventory, masters.part_in_use(db, part.id))
 
 
-@router.delete("/{part_id}", status_code=204)
+@router.delete("/{part_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
 def delete_part(part_id: int, db: Session = Depends(get_write_db)):
     part = masters.get_part(db, part_id)
     masters.delete_part(db, part)

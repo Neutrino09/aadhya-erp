@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..permissions import PRODUCTION, PRODUCTION_READ
 from ..database import get_db, get_write_db
 from ..models import ProductionLine, ProductionOrder
 from ..schemas import ProductionCheckIn, ProductionIn
@@ -31,12 +32,12 @@ def _load(db: Session, order_id: int) -> ProductionOrder:
     return order
 
 
-@router.post("/check")
+@router.post("/check", dependencies=[Depends(PRODUCTION)])
 def check(body: ProductionCheckIn, db: Session = Depends(get_db)):
     return production.requirements(db, body.item_id, body.qty)
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(PRODUCTION)])
 def post(body: ProductionIn, db: Session = Depends(get_write_db)):
     order = production.post_production(
         db, item_id=body.item_id, qty=body.qty, doc_date=body.doc_date or today(), note=body.note
@@ -45,7 +46,7 @@ def post(body: ProductionIn, db: Session = Depends(get_write_db)):
     return production_out(_load(db, order.id), with_lines=True)
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(PRODUCTION_READ)])
 def history(limit: int = Query(100, ge=1, le=1000), db: Session = Depends(get_db)):
     orders = db.execute(
         select(ProductionOrder)
@@ -56,6 +57,6 @@ def history(limit: int = Query(100, ge=1, le=1000), db: Session = Depends(get_db
     return [production_out(o) for o in orders]
 
 
-@router.get("/{order_id}")
+@router.get("/{order_id}", dependencies=[Depends(PRODUCTION_READ)])
 def detail(order_id: int, db: Session = Depends(get_db)):
     return production_out(_load(db, order_id), with_lines=True)

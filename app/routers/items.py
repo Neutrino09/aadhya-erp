@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..permissions import MASTER_READ, MASTER_WRITE
 from ..database import get_db, get_write_db
 from ..models import ACTIVE, INACTIVE, Item, ItemLine, ProductionOrder
 from ..schemas import ItemCreate, ItemLineIn, ItemUpdate, StatusIn
@@ -64,7 +65,7 @@ def _line_part(db: Session, item: Item, part_id: int, current_part_id: int | Non
     return part
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(MASTER_READ)])
 def list_items(db: Session = Depends(get_db)):
     produced = {row[0] for row in db.execute(select(ProductionOrder.item_id).distinct())}
     items = db.execute(
@@ -74,7 +75,7 @@ def list_items(db: Session = Depends(get_db)):
     return sorted(result, key=lambda i: key_of(i["item_code"]))
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])
 def create_item(body: ItemCreate, db: Session = Depends(get_write_db)):
     part = masters.get_part(db, body.part_id)
     if part.status != ACTIVE:
@@ -87,12 +88,12 @@ def create_item(body: ItemCreate, db: Session = Depends(get_write_db)):
     return item_out(_load(db, item.id), with_lines=True)
 
 
-@router.get("/{item_id}")
+@router.get("/{item_id}", dependencies=[Depends(MASTER_READ)])
 def get_item(item_id: int, db: Session = Depends(get_db)):
     return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
 
 
-@router.put("/{item_id}")
+@router.put("/{item_id}", dependencies=[Depends(MASTER_WRITE)])
 def update_item(item_id: int, body: ItemUpdate, db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
     if body.notes is not None:
@@ -103,7 +104,7 @@ def update_item(item_id: int, body: ItemUpdate, db: Session = Depends(get_write_
     return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
 
 
-@router.delete("/{item_id}", status_code=204)
+@router.delete("/{item_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
 def delete_item(item_id: int, db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
     if _produced(db, item_id):
@@ -115,7 +116,7 @@ def delete_item(item_id: int, db: Session = Depends(get_write_db)):
     db.commit()
 
 
-@router.post("/{item_id}/lines", status_code=201)
+@router.post("/{item_id}/lines", status_code=201, dependencies=[Depends(MASTER_WRITE)])
 def add_line(item_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
     part = _line_part(db, item, body.part_id)
@@ -144,7 +145,7 @@ def _get_line(db: Session, item_id: int, line_id: int) -> ItemLine:
     return line
 
 
-@router.put("/{item_id}/lines/{line_id}")
+@router.put("/{item_id}/lines/{line_id}", dependencies=[Depends(MASTER_WRITE)])
 def update_line(item_id: int, line_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)):
     item = _load(db, item_id)
     line = _get_line(db, item_id, line_id)
@@ -161,7 +162,7 @@ def update_line(item_id: int, line_id: int, body: ItemLineIn, db: Session = Depe
     return line_out(_get_line(db, item_id, line_id))
 
 
-@router.post("/{item_id}/lines/{line_id}/status")
+@router.post("/{item_id}/lines/{line_id}/status", dependencies=[Depends(MASTER_WRITE)])
 def set_line_status(item_id: int, line_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
     line = _get_line(db, item_id, line_id)
     line.status = body.status
@@ -169,14 +170,14 @@ def set_line_status(item_id: int, line_id: int, body: StatusIn, db: Session = De
     return line_out(_get_line(db, item_id, line_id))
 
 
-@router.delete("/{item_id}/lines/{line_id}", status_code=204)
+@router.delete("/{item_id}/lines/{line_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
 def delete_line(item_id: int, line_id: int, db: Session = Depends(get_write_db)):
     line = _get_line(db, item_id, line_id)
     db.delete(line)
     db.commit()
 
 
-@router.get("/{item_id}/export")
+@router.get("/{item_id}/export", dependencies=[Depends(MASTER_WRITE)])
 def export_lines(item_id: int, db: Session = Depends(get_db)):
     item = _load(db, item_id)
     fields = list_fields(db, "item_line", active_only=True)
@@ -208,7 +209,7 @@ def export_lines(item_id: int, db: Session = Depends(get_db)):
     return xlsx_response(content, f"{item.part.part_no}_item_master.xlsx")
 
 
-@router.post("/{item_id}/import")
+@router.post("/{item_id}/import", dependencies=[Depends(MASTER_WRITE)])
 async def import_lines(
     item_id: int,
     file: UploadFile = File(...),
