@@ -1,0 +1,204 @@
+"""Part Master API."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..database import get_db, get_write_db
+from ..models import ACTIVE, INACTIVE, Inventory, Item, ItemLine, Part, StockTransaction
+from ..schemas import PartIn, StatusIn
+from ..serializers import inventory_row, part_out, txn_out
+from ..services import masters
+from ..services.common import AppError, Invalid, key_of, normalize_unit
+from ..services.fields import list_fields
+from ..services.tabular import read_table, text, write_xlsx
+from ._common import check_code, import_result, xlsx_response
+
+router = APIRouter(prefix="/api/parts", tags=["Part Master"])
+
+IMPORT_COLUMNS = {
+    "part_no": ["Part No.", "Part No", "Part Number", "Part Code", "Code"],
+    "part_name": ["Part Name", "Name", "Item Description", "Component Name"],
+    "description": ["Description", "Desc"],
+    "category": ["Category"],
+    "unit": ["Unit", "UOM", "Unit of Measure"],
+    "status": ["Status"],
+}
+LABELS = {"part_name": "Part Name", "unit": "Unit", "category": "Category"}
+
+
+@router.get("")
+def list_parts(db: Session = Depends(get_db)):
+    used = masters.used_part_ids(db)
+    rows = db.execute(
+        select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id).order_by(Part.part_no_key)
+    ).all()
+    return [part_out(part, inv, part.id in used) for part, inv in rows]
+
+
+@router.post("", status_code=201)
+def create_part(body: PartIn, db: Session = Depends(get_write_db)):
+    part = masters.create_part(
+        db,
+        part_no=body.part_no,
+        part_name=body.part_name,
+        description=body.description,
+        category=body.category,
+        unit=normalize_unit(body.unit),
+        status=body.status,
+        extra=body.extra,
+    )
+    db.commit()
+    return part_out(part, part.inventory, False)
+
+
+@router.get("/export")
+def export_parts(db: Session = Depends(get_db)):
+    fields = list_fields(db, "part", active_only=True)
+    headers = [
+        ("Part No.", 18, "text"),
+        ("Part Name", 36, "text"),
+        ("Description", 40, "text"),
+        ("Category", 18, "text"),
+        ("Unit", 8, "text"),
+        ("Status", 10, "text"),
+    ] + [(f.label, 18, f.field_type) for f in fields]
+    parts = db.execute(select(Part).order_by(Part.part_no_key)).scalars()
+    rows = [
+        [p.part_no, p.part_name, p.description, p.category, p.unit, p.status]
+        + [(p.extra or {}).get(f.field_key) for f in fields]
+        for p in parts
+    ]
+    return xlsx_response(write_xlsx("Part Master", headers, rows), "part_master.xlsx")
+
+
+@router.post("/import")
+async def import_parts(
+    file: UploadFile = File(...),
+    dry_run: bool = Query(True),
+    db: Session = Depends(get_write_db),
+):
+    content = await file.read()
+    fields = list_fields(db, "part", active_only=True)
+    columns = dict(IMPORT_COLUMNS)
+    for f in fields:
+        columns[f"x:{f.field_key}"] = [f.label]
+    rows = read_table(file.filename or "", content, columns, "part_no")
+
+    created = updated = unchanged = 0
+    errors: list[dict] = []
+    seen: dict[str, int] = {}
+    for row_no, rec in rows:
+        try:
+            part_no = check_code(text(rec.get("part_no")), "Part No.")
+            key = key_of(part_no)
+            if key in seen:
+                raise Invalid(f"Part No. {part_no} appears twice in the file (also row {seen[key]})")
+            seen[key] = row_no
+            data = {}
+            for field in ("part_name", "description", "category", "unit", "status"):
+                value = text(rec.get(field))
+                if value:
+                    data[field] = value
+            if "unit" in data:
+                data["unit"] = normalize_unit(data["unit"])
+            if "status" in data:
+                status = data["status"].capitalize()
+                if status not in (ACTIVE, INACTIVE):
+                    raise Invalid(f"Status must be Active or Inactive (got '{data['status']}')")
+                data["status"] = status
+            extra = {k[2:]: v for k, v in rec.items() if k.startswith("x:") and v not in (None, "")}
+
+            existing = masters.find_part_by_no(db, part_no)
+            if existing is None:
+                missing = [LABELS[f] for f in ("part_name", "unit", "category") if not data.get(f)]
+                if missing:
+                    raise Invalid(f"New part {part_no} needs {', '.join(missing)}")
+                masters.create_part(db, part_no=part_no, extra=extra, **data)
+                created += 1
+            else:
+                changes = {k: v for k, v in data.items() if getattr(existing, k) != v}
+                if existing.part_no != part_no:
+                    changes["part_no"] = part_no
+                new_extra = {**(existing.extra or {}), **extra}
+                if changes or new_extra != (existing.extra or {}):
+                    if extra:
+                        changes["extra"] = extra
+                    masters.update_part(db, existing, changes)
+                    updated += 1
+                else:
+                    unchanged += 1
+        except AppError as exc:
+            errors.append({"row": row_no, "message": exc.message})
+
+    if dry_run or errors:
+        db.rollback()
+    else:
+        db.commit()
+    return import_result(
+        dry_run=dry_run, total=len(rows), errors=errors, created=created, updated=updated, unchanged=unchanged
+    )
+
+
+@router.get("/{part_id}")
+def get_part(part_id: int, db: Session = Depends(get_db)):
+    part = masters.get_part(db, part_id)
+    in_use = masters.part_in_use(db, part.id)
+    used_in = db.execute(
+        select(ItemLine, Item)
+        .join(Item, ItemLine.item_id == Item.id)
+        .options(selectinload(Item.part))
+        .where(ItemLine.part_id == part.id)
+        .order_by(Item.id, ItemLine.sr_no)
+    ).all()
+    txns = db.execute(
+        select(StockTransaction)
+        .options(selectinload(StockTransaction.part))
+        .where(StockTransaction.part_id == part.id)
+        .order_by(StockTransaction.id.desc())
+        .limit(10)
+    ).scalars()
+    as_item = db.execute(select(Item.id).where(Item.part_id == part.id)).scalar_one_or_none()
+    return {
+        **part_out(part, part.inventory, in_use),
+        "inventory": inventory_row(part, part.inventory),
+        "used_in": [
+            {
+                "item_id": item.id,
+                "item_code": item.part.part_no,
+                "item_name": item.part.part_name,
+                "sr_no": line.sr_no,
+                "qty": float(line.qty),
+                "line_status": line.status,
+            }
+            for line, item in used_in
+        ],
+        "transactions": [txn_out(t) for t in txns],
+        "item_id": as_item,
+    }
+
+
+@router.put("/{part_id}")
+def update_part(part_id: int, body: PartIn, db: Session = Depends(get_write_db)):
+    part = masters.get_part(db, part_id)
+    data = body.model_dump()
+    data["unit"] = normalize_unit(data["unit"])
+    masters.update_part(db, part, data)
+    db.commit()
+    return part_out(part, part.inventory, masters.part_in_use(db, part.id))
+
+
+@router.post("/{part_id}/status")
+def set_part_status(part_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
+    part = masters.get_part(db, part_id)
+    part.status = body.status
+    db.commit()
+    return part_out(part, part.inventory, masters.part_in_use(db, part.id))
+
+
+@router.delete("/{part_id}", status_code=204)
+def delete_part(part_id: int, db: Session = Depends(get_write_db)):
+    part = masters.get_part(db, part_id)
+    masters.delete_part(db, part)
+    db.commit()

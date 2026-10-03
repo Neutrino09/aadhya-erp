@@ -1,0 +1,5 @@
+# Tests: pytest (API and stock rules) and tests/ui_check.py (browser check)
+-r requirements.txt
+pytest==9.1.1
+httpx==0.28.1
+playwright==1.63.0

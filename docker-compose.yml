@@ -1,0 +1,38 @@
+# Start:   docker compose up -d --build
+# Open:    http://localhost:8000  (other office PCs and phones: http://<this-pc-ip>:8000)
+# Before the first start, create a file named .env next to this one with a line:  POSTGRES_PASSWORD=choose-a-password
+# (letters and digits only). Backup and restore: see README, section 5.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aadhya
+      POSTGRES_USER: aadhya
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Create a file named .env next to docker-compose.yml with a line POSTGRES_PASSWORD=choose-a-password}
+    volumes:
+      - aadhya-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1: only true once the real server is up (the first-run set-up server has no TCP port)
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U aadhya -d aadhya"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build: .
+    image: aadhya-erp:1.2.1
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://aadhya:${POSTGRES_PASSWORD}@db:5432/aadhya
+
+volumes:
+  aadhya-pgdata:

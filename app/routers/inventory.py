@@ -1,0 +1,177 @@
+"""Inventory API: stock on hand, stock in, adjustments, levels and the stock ledger."""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..database import get_db, get_write_db
+from ..models import ACTIVE, Inventory, Part, StockTransaction
+from ..schemas import AdjustIn, LevelsIn, ReceiptIn
+from ..serializers import inventory_row, txn_out
+from ..services import inventory as stock
+from ..services import masters
+from ..services.common import AppError, Invalid, key_of, q4
+from ..services.tabular import number, read_table, text, write_xlsx
+from ._common import import_result, today, xlsx_response
+
+router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
+
+IMPORT_COLUMNS = {
+    "part_no": ["Part No.", "Part No", "Part Number", "Part Code"],
+    "counted": ["Counted Qty", "Counted", "On Hand", "Stock", "Closing Stock", "Physical Stock", "Qty"],
+    "rate": ["Rate", "Rate/nos", "Valuation Rate", "Price"],
+    "min_level": ["Low Level", "Low Stock Level", "Min Level", "Minimum Level", "Reorder Level"],
+    "critical_level": ["Critical Level", "Critical Stock Level", "Critical"],
+}
+
+
+def _row(db: Session, part_id: int) -> dict:
+    part = db.execute(
+        select(Part).where(Part.id == part_id).options(selectinload(Part.inventory)).execution_options(
+            populate_existing=True
+        )
+    ).scalar_one()
+    return inventory_row(part, part.inventory)
+
+
+@router.get("")
+def list_inventory(include_inactive: bool = False, db: Session = Depends(get_db)):
+    stmt = select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id)
+    if not include_inactive:
+        stmt = stmt.where(Part.status == ACTIVE)
+    rows = db.execute(stmt.order_by(Part.part_no_key)).all()
+    return [inventory_row(part, inv) for part, inv in rows]
+
+
+@router.get("/transactions")
+def list_transactions(
+    part_id: Optional[int] = None,
+    limit: int = Query(100, ge=1, le=1000),
+    db: Session = Depends(get_db),
+):
+    stmt = select(StockTransaction).options(selectinload(StockTransaction.part))
+    if part_id is not None:
+        stmt = stmt.where(StockTransaction.part_id == part_id)
+    txns = db.execute(stmt.order_by(StockTransaction.id.desc()).limit(limit)).scalars()
+    return [txn_out(t) for t in txns]
+
+
+@router.post("/receipt", status_code=201)
+def stock_in(body: ReceiptIn, db: Session = Depends(get_write_db)):
+    stock.receive(
+        db,
+        part_id=body.part_id,
+        qty=body.qty,
+        rate=body.rate,
+        doc_date=body.doc_date or today(),
+        reference=body.reference,
+        note=body.note,
+    )
+    db.commit()
+    return _row(db, body.part_id)
+
+
+@router.post("/adjust")
+def adjust_stock(body: AdjustIn, db: Session = Depends(get_write_db)):
+    _, delta = stock.adjust(
+        db, part_id=body.part_id, counted_qty=body.counted_qty, reason=body.reason, doc_date=body.doc_date or today()
+    )
+    db.commit()
+    return {**_row(db, body.part_id), "adjusted_by": float(delta)}
+
+
+@router.put("/{part_id}/settings")
+def set_levels(part_id: int, body: LevelsIn, db: Session = Depends(get_write_db)):
+    stock.set_levels(db, part_id=part_id, min_level=body.min_level, critical_level=body.critical_level, rate=body.rate)
+    db.commit()
+    return _row(db, part_id)
+
+
+@router.get("/export")
+def export_inventory(db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id).order_by(Part.part_no_key)
+    ).all()
+    headers = [
+        ("Part No.", 18, "text"),
+        ("Part Name", 36, "text"),
+        ("Category", 18, "text"),
+        ("Unit", 8, "text"),
+        ("On Hand", 12, "qty"),
+        ("Low Level", 12, "qty"),
+        ("Critical Level", 13, "qty"),
+        ("Rate", 12, "money"),
+        ("Value", 14, "money"),
+        ("Stock Status", 14, "text"),
+        ("Part Status", 12, "text"),
+    ]
+    data = []
+    total = 0.0
+    for part, inv in rows:
+        r = inventory_row(part, inv)
+        total += r["value"]
+        data.append([
+            r["part_no"], r["part_name"], r["category"], r["unit"], r["qty_on_hand"], r["min_level"],
+            r["critical_level"], r["rate"], r["value"], r["stock_status_label"], r["part_status"],
+        ])
+    total_row = ["", "Total stock value", "", "", "", "", "", "", round(total, 2), "", ""]
+    return xlsx_response(write_xlsx("Inventory", headers, data, total_row=total_row), "inventory.xlsx")
+
+
+@router.post("/import")
+async def import_stock_count(
+    file: UploadFile = File(...),
+    dry_run: bool = Query(True),
+    reason: str = Query("Stock count import", max_length=120),
+    db: Session = Depends(get_write_db),
+):
+    """Set on-hand quantities from a count sheet (and optionally rates and levels)."""
+    content = await file.read()
+    rows = read_table(file.filename or "", content, IMPORT_COLUMNS, "part_no")
+    adjusted = unchanged = settings_updated = 0
+    errors: list[dict] = []
+    seen: dict[str, int] = {}
+    doc_date = today()
+    for row_no, rec in rows:
+        try:
+            part_no = text(rec.get("part_no"))
+            if not part_no:
+                continue
+            key = key_of(part_no)
+            if key in seen:
+                raise Invalid(f"{part_no} appears twice in the file (also row {seen[key]})")
+            seen[key] = row_no
+            part = masters.find_part_by_no(db, part_no)
+            if part is None:
+                raise Invalid(f"{part_no} isn't in Part Master")
+            counted = number(rec.get("counted"), "Counted Qty")
+            rate = number(rec.get("rate"), "Rate")
+            min_level = number(rec.get("min_level"), "Low Level")
+            critical_level = number(rec.get("critical_level"), "Critical Level")
+            for label, value in (("Counted Qty", counted), ("Rate", rate), ("Low Level", min_level),
+                                 ("Critical Level", critical_level)):
+                if value is not None and value < 0:
+                    raise Invalid(f"{label} for {part_no} can't be negative")
+            if any(v is not None for v in (rate, min_level, critical_level)):
+                row = stock.set_levels(db, part_id=part.id, min_level=min_level, critical_level=critical_level, rate=rate)
+                if db.is_modified(row):  # count real changes only
+                    settings_updated += 1
+            if counted is not None:
+                _, delta = stock.adjust(db, part_id=part.id, counted_qty=q4(counted), reason=reason, doc_date=doc_date)
+                if delta != 0:
+                    adjusted += 1
+                else:
+                    unchanged += 1
+        except AppError as exc:
+            errors.append({"row": row_no, "message": exc.message})
+    if dry_run or errors:
+        db.rollback()
+    else:
+        db.commit()
+    return import_result(
+        dry_run=dry_run, total=len(rows), errors=errors, adjusted=adjusted, unchanged=unchanged,
+        settings_updated=settings_updated,
+    )

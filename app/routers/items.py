@@ -1,0 +1,344 @@
+"""Item Master Data API: producible items and their component lines."""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from ..database import get_db, get_write_db
+from ..models import ACTIVE, INACTIVE, Item, ItemLine, ProductionOrder
+from ..schemas import ItemCreate, ItemLineIn, ItemUpdate, StatusIn
+from ..serializers import item_out, line_cost, line_out
+from ..services import masters, sets
+from ..services.common import AppError, Conflict, Invalid, NotFound, dec, key_of, normalize_unit, q4
+from ..services.fields import clean_extra, list_fields
+from ..services.tabular import norm, number, read_table, text, write_xlsx
+from ._common import check_code, import_result, xlsx_response
+
+router = APIRouter(prefix="/api/items", tags=["Item Master Data"])
+
+IMPORT_COLUMNS = {
+    "part_no": ["Part No.", "Part No", "Part Number", "Part Code"],
+    "sr_no": ["Sr. No.", "Sr No", "S.No", "S No", "Sr", "Serial No"],
+    "component_name": ["Component Name", "Component", "Item Description", "Description", "Part Name"],
+    "material": ["Material"],
+    "qty": ["Qty", "Quantity", "Qty/Assy", "Qty per"],
+    "unit": ["Unit", "UOM"],
+    "rate": ["Rate/nos", "Rate", "Price", "Unit Price", "Rate per nos"],
+    "remark": ["Remark", "Remarks"],
+    "status": ["Status"],
+    "category": ["Category"],
+}
+# Rows without a Part No. whose name starts like this are totals (e.g. "Sum (active lines)"), not components.
+SKIP_PREFIXES = ("sum", "total", "grandtotal", "subtotal")
+
+
+def _load(db: Session, item_id: int) -> Item:
+    item = db.execute(
+        select(Item)
+        .where(Item.id == item_id)
+        .options(selectinload(Item.part), selectinload(Item.lines).selectinload(ItemLine.part))
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFound("Item not found")
+    return item
+
+
+def _produced(db: Session, item_id: int) -> bool:
+    return bool(db.execute(select(func.count(ProductionOrder.id)).where(ProductionOrder.item_id == item_id)).scalar())
+
+
+def _next_sr(item: Item) -> int:
+    return max((line.sr_no for line in item.lines), default=0) + 1
+
+
+def _line_part(db: Session, item: Item, part_id: int, current_part_id: int | None = None):
+    part = masters.get_part(db, part_id)
+    if part.id == item.part_id:
+        raise Invalid("An item can't contain itself")
+    if part.status != ACTIVE and part.id != current_part_id:
+        raise Invalid(f"{part.part_no} is inactive in Part Master")
+    return part
+
+
+@router.get("")
+def list_items(db: Session = Depends(get_db)):
+    produced = {row[0] for row in db.execute(select(ProductionOrder.item_id).distinct())}
+    items = db.execute(
+        select(Item).options(selectinload(Item.part), selectinload(Item.lines).selectinload(ItemLine.part))
+    ).scalars()
+    result = [item_out(i, produced=i.id in produced) for i in items]
+    return sorted(result, key=lambda i: key_of(i["item_code"]))
+
+
+@router.post("", status_code=201)
+def create_item(body: ItemCreate, db: Session = Depends(get_write_db)):
+    part = masters.get_part(db, body.part_id)
+    if part.status != ACTIVE:
+        raise Invalid(f"{part.part_no} is inactive in Part Master")
+    if db.execute(select(Item.id).where(Item.part_id == part.id)).scalar_one_or_none():
+        raise Conflict(f"{part.part_no} already has Item Master Data")
+    item = Item(part_id=part.id, notes=body.notes)
+    db.add(item)
+    db.commit()
+    return item_out(_load(db, item.id), with_lines=True)
+
+
+@router.get("/{item_id}")
+def get_item(item_id: int, db: Session = Depends(get_db)):
+    return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
+
+
+@router.put("/{item_id}")
+def update_item(item_id: int, body: ItemUpdate, db: Session = Depends(get_write_db)):
+    item = _load(db, item_id)
+    if body.notes is not None:
+        item.notes = body.notes
+    if body.status is not None:
+        item.status = body.status
+    db.commit()
+    return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
+
+
+@router.delete("/{item_id}", status_code=204)
+def delete_item(item_id: int, db: Session = Depends(get_write_db)):
+    item = _load(db, item_id)
+    if _produced(db, item_id):
+        raise Conflict(f"{item.part.part_no} has production posted, so it can't be deleted. Set it to Inactive instead.")
+    in_sets = sets.sets_with_item(db, item.id)
+    if in_sets:
+        raise Conflict(f"{item.part.part_no} is in set {', '.join(in_sets)}. Remove it from the set first (Production Planning, Sets).")
+    db.delete(item)
+    db.commit()
+
+
+@router.post("/{item_id}/lines", status_code=201)
+def add_line(item_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)):
+    item = _load(db, item_id)
+    part = _line_part(db, item, body.part_id)
+    line = ItemLine(
+        item_id=item.id,
+        sr_no=body.sr_no or _next_sr(item),
+        part_id=part.id,
+        component_name=body.component_name or part.part_name,
+        material=body.material,
+        qty=q4(body.qty),
+        rate=q4(body.rate),
+        remark=body.remark,
+        extra=clean_extra(db, "item_line", body.extra),
+    )
+    db.add(line)
+    db.commit()
+    return line_out(db.execute(select(ItemLine).where(ItemLine.id == line.id).options(selectinload(ItemLine.part))).scalar_one())
+
+
+def _get_line(db: Session, item_id: int, line_id: int) -> ItemLine:
+    line = db.execute(
+        select(ItemLine).where(ItemLine.id == line_id, ItemLine.item_id == item_id).options(selectinload(ItemLine.part))
+    ).scalar_one_or_none()
+    if line is None:
+        raise NotFound("Line not found")
+    return line
+
+
+@router.put("/{item_id}/lines/{line_id}")
+def update_line(item_id: int, line_id: int, body: ItemLineIn, db: Session = Depends(get_write_db)):
+    item = _load(db, item_id)
+    line = _get_line(db, item_id, line_id)
+    part = _line_part(db, item, body.part_id, current_part_id=line.part_id)
+    line.part_id = part.id
+    line.sr_no = body.sr_no or line.sr_no
+    line.component_name = body.component_name or part.part_name
+    line.material = body.material
+    line.qty = q4(body.qty)
+    line.rate = q4(body.rate)
+    line.remark = body.remark
+    line.extra = clean_extra(db, "item_line", body.extra, line.extra)
+    db.commit()
+    return line_out(_get_line(db, item_id, line_id))
+
+
+@router.post("/{item_id}/lines/{line_id}/status")
+def set_line_status(item_id: int, line_id: int, body: StatusIn, db: Session = Depends(get_write_db)):
+    line = _get_line(db, item_id, line_id)
+    line.status = body.status
+    db.commit()
+    return line_out(_get_line(db, item_id, line_id))
+
+
+@router.delete("/{item_id}/lines/{line_id}", status_code=204)
+def delete_line(item_id: int, line_id: int, db: Session = Depends(get_write_db)):
+    line = _get_line(db, item_id, line_id)
+    db.delete(line)
+    db.commit()
+
+
+@router.get("/{item_id}/export")
+def export_lines(item_id: int, db: Session = Depends(get_db)):
+    item = _load(db, item_id)
+    fields = list_fields(db, "item_line", active_only=True)
+    headers = [
+        ("Sr. No.", 8, "text"),
+        ("Part No.", 18, "text"),
+        ("Component Name", 36, "text"),
+        ("Material", 16, "text"),
+        ("Qty", 10, "qty"),
+        ("Unit", 8, "text"),
+        ("Rate/nos", 12, "money"),
+        ("Cost", 14, "money"),
+        ("Remark", 36, "text"),
+        ("Status", 10, "text"),
+    ] + [(f.label, 18, f.field_type) for f in fields]
+    rows = []
+    total = Decimal("0")
+    for line in item.lines:
+        cost = line_cost(line)
+        if line.status == ACTIVE:
+            total += cost
+        rows.append(
+            [line.sr_no, line.part.part_no, line.component_name, line.material, float(line.qty), line.part.unit,
+             float(line.rate), float(round(cost, 2)), line.remark, line.status]
+            + [(line.extra or {}).get(f.field_key) for f in fields]
+        )
+    total_row = ["", "", "Sum (active lines)", "", "", "", "", float(round(total, 2)), "Rs per item", ""] + [""] * len(fields)
+    content = write_xlsx(item.part.part_no, headers, rows, total_row=total_row)
+    return xlsx_response(content, f"{item.part.part_no}_item_master.xlsx")
+
+
+@router.post("/{item_id}/import")
+async def import_lines(
+    item_id: int,
+    file: UploadFile = File(...),
+    dry_run: bool = Query(True),
+    create_missing_parts: bool = Query(False),
+    db: Session = Depends(get_write_db),
+):
+    item = _load(db, item_id)
+    content = await file.read()
+    fields = list_fields(db, "item_line", active_only=True)
+    columns = dict(IMPORT_COLUMNS)
+    for f in fields:
+        columns[f"x:{f.field_key}"] = [f.label]
+    rows = read_table(file.filename or "", content, columns, "part_no")
+
+    created = updated = unchanged = parts_created = skipped = 0
+    errors: list[dict] = []
+    seen: dict[str, int] = {}
+    lines_by_part: dict[int, list[ItemLine]] = {}
+    for line in item.lines:
+        lines_by_part.setdefault(line.part_id, []).append(line)
+    next_sr = _next_sr(item)
+
+    for row_no, rec in rows:
+        try:
+            raw_no = text(rec.get("part_no"))
+            name = text(rec.get("component_name"))
+            if not raw_no:
+                if not name or norm(name).startswith(SKIP_PREFIXES):
+                    skipped += 1
+                    continue
+                raise Invalid(f"Part No. is missing for '{name}'")
+            part_no = check_code(raw_no, "Part No.")
+            key = key_of(part_no)
+            if key in seen:
+                raise Invalid(f"Part No. {part_no} appears twice in the file (also row {seen[key]})")
+            seen[key] = row_no
+
+            qty = number(rec.get("qty"), "Qty")
+            if qty is None or qty <= 0:
+                raise Invalid(f"Qty for {part_no} must be greater than 0")
+            rate = number(rec.get("rate"), "Rate/nos")
+            if rate is not None and rate < 0:
+                raise Invalid(f"Rate/nos for {part_no} can't be negative")
+            unit = normalize_unit(text(rec.get("unit")))
+            sr_value = number(rec.get("sr_no"), "Sr. No.")
+            sr_no = int(sr_value) if sr_value and sr_value >= 1 else None
+            status = text(rec.get("status")).capitalize() or None
+            if status and status not in (ACTIVE, INACTIVE):
+                raise Invalid("Status must be Active or Inactive")
+            extra = {k[2:]: v for k, v in rec.items() if k.startswith("x:") and v not in (None, "")}
+
+            part = masters.find_part_by_no(db, part_no)
+            if part is None:
+                if not create_missing_parts:
+                    raise Invalid(f"{part_no} isn't in Part Master (tick 'Create missing parts' to add it)")
+                if not unit:
+                    raise Invalid(f"Unit is needed to create part {part_no}")
+                part = masters.create_part(
+                    db,
+                    part_no=part_no,
+                    part_name=name or part_no,
+                    unit=unit,
+                    category=text(rec.get("category")) or "Uncategorised",
+                    description="Created by Item Master Data import",
+                )
+                parts_created += 1
+            elif unit and unit.lower() != normalize_unit(part.unit).lower():
+                raise Invalid(f"Unit '{unit}' doesn't match Part Master unit '{part.unit}' for {part_no}")
+            if part.id == item.part_id:
+                raise Invalid("An item can't contain itself")
+
+            existing = lines_by_part.get(part.id, [])
+            if len(existing) > 1:
+                raise Invalid(f"{part_no} is on more than one line of this item; edit those lines by hand")
+            if existing:
+                line = existing[0]
+                if sr_no:
+                    line.sr_no = sr_no
+                if name:
+                    line.component_name = name
+                if rec.get("material") not in (None, ""):
+                    line.material = text(rec.get("material"))
+                line.qty = q4(qty)
+                if rate is not None:
+                    line.rate = q4(rate)
+                if rec.get("remark") not in (None, ""):
+                    line.remark = text(rec.get("remark"))
+                if status:
+                    line.status = status
+                if extra:
+                    line.extra = clean_extra(db, "item_line", extra, line.extra)
+                if db.is_modified(line):
+                    updated += 1
+                else:
+                    unchanged += 1
+            else:
+                if part.status != ACTIVE:
+                    raise Invalid(f"{part_no} is inactive in Part Master")
+                line = ItemLine(
+                    item_id=item.id,
+                    sr_no=sr_no or next_sr,
+                    part_id=part.id,
+                    component_name=name or part.part_name,
+                    material=text(rec.get("material")),
+                    qty=q4(qty),
+                    rate=q4(rate or 0),
+                    remark=text(rec.get("remark")),
+                    status=status or ACTIVE,
+                    extra=clean_extra(db, "item_line", extra),
+                )
+                db.add(line)
+                lines_by_part[part.id] = [line]
+                next_sr = max(next_sr, line.sr_no) + 1
+                created += 1
+            db.flush()
+        except AppError as exc:
+            errors.append({"row": row_no, "message": exc.message})
+
+    if dry_run or errors:
+        db.rollback()
+    else:
+        db.commit()
+    return import_result(
+        dry_run=dry_run,
+        total=len(rows),
+        errors=errors,
+        created=created,
+        updated=updated,
+        unchanged=unchanged,
+        parts_created=parts_created,
+        skipped=skipped,
+    )

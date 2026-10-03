@@ -1,0 +1,215 @@
+"""Request bodies (validated input). Responses are plain dicts built in the routers."""
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 \-_./()+&#]*$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_RE = re.compile(r"^[0-9+()\-\s/]{6,24}$")
+
+Status = Literal["Active", "Inactive"]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
+
+
+def _code(value: str, label: str) -> str:
+    # `label` is added by the error handler, so messages here start with the verb.
+    value = re.sub(r"\s+", " ", value or "").strip()
+    if not value:
+        raise ValueError("is required")
+    if not CODE_RE.match(value):
+        raise ValueError("can use letters, numbers, spaces and - _ . / ( ) + & #")
+    return value
+
+
+class PartIn(_Model):
+    part_no: str = Field(max_length=60)
+    part_name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    category: str = Field(min_length=1, max_length=80)
+    unit: str = Field(min_length=1, max_length=20)
+    status: Status = "Active"
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("part_no")
+    @classmethod
+    def _part_no(cls, v: str) -> str:
+        return _code(v, "Part No.")
+
+
+class PartyIn(_Model):
+    party_code: str = Field(max_length=40)
+    party_name: str = Field(min_length=1, max_length=200)
+    party_type: str = Field(min_length=1, max_length=40)
+    contact_person: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=160)
+    status: Status = "Active"
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("party_code")
+    @classmethod
+    def _party_code(cls, v: str) -> str:
+        return _code(v, "Party Code")
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        if v and not EMAIL_RE.match(v):
+            raise ValueError("doesn't look like an email address")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str) -> str:
+        if v and not PHONE_RE.match(v):
+            raise ValueError("can use digits, spaces, + and - (6 to 24 characters)")
+        return v
+
+
+class StatusIn(_Model):
+    status: Status
+
+
+class ItemCreate(_Model):
+    part_id: int
+    notes: str = Field(default="", max_length=2000)
+
+
+class ItemUpdate(_Model):
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    status: Optional[Status] = None
+
+
+class ItemLineIn(_Model):
+    sr_no: Optional[int] = Field(default=None, ge=1, le=100000)
+    part_id: int
+    component_name: str = Field(default="", max_length=200)
+    material: str = Field(default="", max_length=80)
+    qty: float = Field(gt=0)
+    rate: float = Field(default=0, ge=0)
+    remark: str = Field(default="", max_length=2000)
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReceiptIn(_Model):
+    part_id: int
+    qty: float = Field(gt=0)
+    rate: Optional[float] = Field(default=None, ge=0)
+    doc_date: Optional[date] = None
+    reference: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=2000)
+
+
+class AdjustIn(_Model):
+    part_id: int
+    counted_qty: float = Field(ge=0)
+    reason: str = Field(min_length=1, max_length=200)
+    doc_date: Optional[date] = None
+
+
+class LevelsIn(_Model):
+    min_level: Optional[float] = Field(default=None, ge=0)
+    critical_level: Optional[float] = Field(default=None, ge=0)
+    rate: Optional[float] = Field(default=None, ge=0)
+
+
+class ProductionCheckIn(_Model):
+    item_id: int
+    qty: float = Field(gt=0)
+
+
+class ProductionIn(ProductionCheckIn):
+    doc_date: Optional[date] = None
+    note: str = Field(default="", max_length=2000)
+
+
+class SetLineIn(_Model):
+    item_id: int
+    qty: float = Field(gt=0)
+
+
+class SetIn(_Model):
+    code: str = Field(max_length=40)
+    name: str = Field(min_length=1, max_length=200)
+    notes: str = Field(default="", max_length=2000)
+    lines: list[SetLineIn] = Field(min_length=1)
+
+    @field_validator("code")
+    @classmethod
+    def _set_code(cls, v: str) -> str:
+        return _code(v, "Set code")
+
+
+class SetCheckIn(_Model):
+    count: float = Field(gt=0)
+
+
+class SetRecordIn(SetCheckIn):
+    doc_date: Optional[date] = None
+    note: str = Field(default="", max_length=2000)
+
+
+class SaleIn(_Model):
+    doc_date: Optional[date] = None
+    party_id: int
+    part_id: int
+    qty: float = Field(gt=0)
+    rate: float = Field(ge=0)
+    reference: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=2000)
+
+
+class FieldIn(_Model):
+    entity: Literal["part", "party", "item_line"]
+    label: str = Field(min_length=1, max_length=80)
+    type: Literal["text", "number", "date"] = "text"
+
+
+class FieldUpdate(_Model):
+    label: Optional[str] = Field(default=None, max_length=80)
+    active: Optional[bool] = None
+    sort_order: Optional[int] = None
+
+
+FIELD_LABELS = {
+    "code": "Set code",
+    "name": "Set name",
+    "count": "Number of sets",
+    "lines": "Items",
+    "part_no": "Part No.",
+    "part_name": "Part Name",
+    "description": "Description",
+    "category": "Category",
+    "unit": "Unit",
+    "status": "Status",
+    "party_code": "Party Code",
+    "party_name": "Party Name",
+    "party_type": "Party Type",
+    "contact_person": "Contact Person",
+    "phone": "Phone Number",
+    "email": "Email",
+    "part_id": "Part",
+    "party_id": "Party",
+    "item_id": "Item",
+    "sr_no": "Sr. No.",
+    "component_name": "Component Name",
+    "material": "Material",
+    "qty": "Qty",
+    "rate": "Rate",
+    "remark": "Remark",
+    "counted_qty": "Counted quantity",
+    "reason": "Reason",
+    "doc_date": "Date",
+    "reference": "Reference",
+    "min_level": "Low stock level",
+    "critical_level": "Critical level",
+    "label": "Column name",
+    "type": "Column type",
+}

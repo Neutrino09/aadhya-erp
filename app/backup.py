@@ -1,0 +1,312 @@
+"""Back up or restore the database.
+
+    python -m app.backup                      save a backup in data/backups/ and keep the latest 30
+    python -m app.backup --dir D:\\Backups     save it somewhere else (a USB drive, a synced folder)
+    python -m app.backup --keep 90            keep more backups
+    python -m app.backup --restore FILE       put a backup back (stop the app first)
+
+PostgreSQL (the normal setup) is backed up with pg_dump and restored with pg_restore. They come
+with PostgreSQL (the installer's "Command Line Tools"); this finds them by itself, or set PG_BIN_DIR
+in .env to the folder that holds them. A backup can be taken while the app is running.
+
+SQLite (only used for trying things out) is copied with SQLite's online backup.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+from sqlalchemy.engine import make_url
+
+from . import database
+from .config import DATA_DIR, settings
+from .database import is_sqlite
+
+APP_NAME = "aadhya-erp"  # the application_name the app connects with (see database.py)
+
+
+def _unique(path: Path) -> Path:
+    """A name that isn't taken yet, so a backup or safety copy never overwrites an earlier one."""
+    candidate, n = path, 1
+    while candidate.exists():
+        n += 1
+        candidate = path.with_name(f"{path.stem}_{n}{path.suffix}")  # "_" sorts after "." so pruning keeps the newest
+    return candidate
+
+
+# ---------- PostgreSQL ----------
+
+def _pg_tool(name: str) -> str:
+    """pg_dump / pg_restore: PG_BIN_DIR, then PATH, then the usual install folders (newest version first)."""
+    exe = name + (".exe" if os.name == "nt" else "")
+    chosen = os.getenv("PG_BIN_DIR", "").strip()
+    if chosen and (Path(chosen) / exe).is_file():
+        return str(Path(chosen) / exe)
+    on_path = shutil.which(name)
+    if on_path:
+        return on_path
+    if os.name == "nt":
+        roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), r"C:\Program Files", r"C:\Program Files (x86)"]
+        patterns = [str(Path(r) / "PostgreSQL" / "*" / "bin" / exe) for r in roots if r]
+    else:
+        patterns = [
+            f"/usr/lib/postgresql/*/bin/{exe}",
+            f"/opt/homebrew/opt/postgresql@*/bin/{exe}",
+            f"/usr/local/opt/postgresql@*/bin/{exe}",
+            f"/Applications/Postgres.app/Contents/Versions/*/bin/{exe}",
+            f"/Library/PostgreSQL/*/bin/{exe}",
+        ]
+
+    def major(path: str) -> int:
+        found = re.search(r"(\d+)", Path(path).parent.parent.name)
+        return int(found.group(1)) if found else 0
+
+    candidates = sorted({p for pattern in patterns for p in glob.glob(pattern)}, key=major, reverse=True)
+    if candidates:
+        return candidates[0]
+    raise SystemExit(
+        f"Can't find {name}. It comes with PostgreSQL (in the installer, keep 'Command Line Tools' ticked).\n"
+        "If PostgreSQL is installed, set PG_BIN_DIR in the .env file to its bin folder, "
+        "for example  PG_BIN_DIR=C:\\Program Files\\PostgreSQL\\16\\bin"
+    )
+
+
+def _pg_args(url: str) -> tuple[list[str], dict[str, str]]:
+    """Connection flags for the pg_* tools. The password goes in the environment, not on the command line."""
+    u = make_url(url)
+    args: list[str] = ["-w"]  # never stop to ask for a password (this may run from Task Scheduler)
+    if u.host:
+        args += ["-h", u.host]
+    if u.port:
+        args += ["-p", str(u.port)]
+    if u.username:
+        args += ["-U", u.username]
+    args += ["-d", u.database or "postgres"]
+    env = {**os.environ, "PGCONNECT_TIMEOUT": "10", "PGOPTIONS": "-c lock_timeout=15000"}
+    if u.password:
+        env["PGPASSWORD"] = u.password
+    return args, env
+
+
+def _run(cmd: list[str], env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+
+
+def _failure(url: str, action: str, result: subprocess.CompletedProcess) -> str:
+    text = ((result.stderr or "") + (result.stdout or "")).strip()
+    known = database.known_problem(url, text)
+    if known:
+        return f"{action} failed. {known}"
+    if "server version mismatch" in text.lower():
+        return (
+            f"{action} failed: the PostgreSQL command-line tools are older than the server. Install the tools "
+            "of the same version (they come with the PostgreSQL installer), or set PG_BIN_DIR in .env to the newer bin folder."
+        )
+    last = text.splitlines()[-1] if text else f"exit code {result.returncode}"
+    return f"{action} failed: {last}"
+
+
+def _verify_dump(path: Path) -> None:
+    result = _run([_pg_tool("pg_restore"), "--list", str(path)], os.environ.copy())
+    if result.returncode != 0 or not result.stdout.strip():
+        raise SystemExit(f"{path.name} is not a usable backup ({(result.stderr or 'empty file').strip()}). Choose another one.")
+
+
+def _pg_dump(url: str, target: Path) -> None:
+    args, env = _pg_args(url)
+    cmd = [_pg_tool("pg_dump"), *args, "--format=custom", "--no-owner", "--no-privileges", "--file", str(target)]
+    result = _run(cmd, env)
+    if result.returncode != 0:
+        target.unlink(missing_ok=True)
+        raise SystemExit(_failure(url, "Backup", result))
+    try:
+        _verify_dump(target)
+    except SystemExit:
+        target.unlink(missing_ok=True)
+        raise SystemExit("The backup failed its check. Nothing was kept; try again.") from None
+
+
+def _backup_pg(out_dir: Path, keep: int, url: str) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = _unique(out_dir / f"aadhya-{datetime.now():%Y%m%d-%H%M%S}.dump")
+    _pg_dump(url, target)
+    if keep > 0:
+        for old in sorted(out_dir.glob("aadhya-*.dump"))[:-keep]:
+            old.unlink()
+    return target
+
+
+def _connect(url: str, **extra) -> psycopg.Connection:
+    u = make_url(url)
+    return psycopg.connect(
+        host=u.host, port=u.port, user=u.username, password=u.password, dbname=u.database, connect_timeout=10, **extra
+    )
+
+
+def _app_is_running(url: str) -> bool:
+    try:
+        with _connect(url) as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND application_name = %s AND pid <> pg_backend_pid()",
+                (APP_NAME,),
+            ).fetchone()
+    except psycopg.OperationalError as exc:
+        raise SystemExit(database.explain(url, exc)) from None
+    return bool(row and row[0])
+
+
+def _replace_pg(url: str, dump: Path) -> None:
+    """Remove the app's tables, then load the backup in one transaction (all or nothing)."""
+    try:
+        with _connect(url, options="-c lock_timeout=15000") as conn:
+            tables = [r[0] for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")]
+            for name in tables:  # also removes tables a newer version of the app added
+                conn.execute(sql.SQL("DROP TABLE IF EXISTS {} CASCADE").format(sql.Identifier(name)))
+    except psycopg.errors.LockNotAvailable:
+        raise SystemExit("The database is in use. Stop the app first, then run the restore again.") from None
+    args, env = _pg_args(url)
+    cmd = [_pg_tool("pg_restore"), *args, "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", str(dump)]
+    result = _run(cmd, env)
+    if result.returncode != 0:
+        raise SystemExit(_failure(url, "Restore", result))
+
+
+def _restore_pg(dump: Path, url: str, safety_dir: Path) -> Path:
+    _verify_dump(dump)
+    if _app_is_running(url):
+        raise SystemExit("Aadhya ERP is still running. Close its window (or stop it), then run the restore again.")
+    safety_dir.mkdir(parents=True, exist_ok=True)
+    safety = _unique(safety_dir / f"before-restore-{datetime.now():%Y%m%d-%H%M%S}.dump")
+    _pg_dump(url, safety)  # everything that is there now, so nothing is ever lost by a restore
+    try:
+        _replace_pg(url, dump)
+    except SystemExit as failed:
+        try:
+            _replace_pg(url, safety)
+        except SystemExit:
+            raise SystemExit(f"{failed}\nPutting the previous data back failed too. It is saved in {safety}.") from None
+        raise SystemExit(f"{failed}\nThe previous data was put back; nothing changed.") from None
+    return safety
+
+
+# ---------- SQLite (trying things out) ----------
+
+def _sqlite_path(url: str) -> Path:
+    database_file = make_url(url).database
+    if not database_file or database_file == ":memory:":
+        raise SystemExit("The database is in memory; there is nothing to back up.")
+    return Path(database_file).expanduser().resolve()
+
+
+def _integrity(path: Path) -> str:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _backup_sqlite(out_dir: Path, keep: int, url: str) -> Path:
+    db_path = _sqlite_path(url)
+    if not db_path.is_file():
+        raise SystemExit(f"No database at {db_path} yet. Start the app once first.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = _unique(out_dir / f"aadhya-{datetime.now():%Y%m%d-%H%M%S}.db")
+    src = sqlite3.connect(db_path, timeout=30)
+    dst = sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    result = _integrity(target)
+    if result != "ok":
+        target.unlink(missing_ok=True)
+        raise SystemExit(f"The copy failed its check ({result}). Nothing was kept; try again.")
+    if keep > 0:
+        for old in sorted(out_dir.glob("aadhya-*.db"))[:-keep]:
+            old.unlink()
+    return target
+
+
+def _restore_sqlite(backup_file: Path, url: str) -> Path:
+    db_path = _sqlite_path(url)
+    result = _integrity(backup_file)
+    if result != "ok":
+        raise SystemExit(f"That backup is damaged ({result}). Choose another one.")
+    # Keep the current database (and its -wal/-shm journal files) aside, then put the backup in place.
+    # A stale -wal file left next to a restored database would corrupt it, so it must move too.
+    aside = _unique(db_path.parent / "backups" / f"before-restore-{datetime.now():%Y%m%d-%H%M%S}")
+    aside.mkdir(parents=True, exist_ok=True)
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            current = Path(f"{db_path}{suffix}")
+            if current.exists():
+                shutil.move(str(current), str(aside / current.name))
+    except PermissionError:
+        raise SystemExit("The database is in use. Stop the app first, then run the restore again.") from None
+    shutil.copy2(backup_file, db_path)
+    return aside
+
+
+# ---------- public functions and command line ----------
+
+def backup(out_dir: Path, keep: int = 30, url: str | None = None) -> Path:
+    """Save a backup into out_dir and return its path."""
+    url = url or settings.require_database_url()
+    return _backup_sqlite(out_dir, keep, url) if is_sqlite(url) else _backup_pg(out_dir, keep, url)
+
+
+def restore(backup_file: Path, url: str | None = None, safety_dir: Path | None = None) -> Path:
+    """Replace the current data with a backup. Returns where the previous data was kept.
+
+    The app must be stopped. PostgreSQL: the previous data is saved as a backup file first, and put back
+    automatically if loading the backup fails. SQLite: the old files are moved aside.
+    """
+    url = url or settings.require_database_url()
+    backup_file = backup_file.expanduser().resolve()
+    if not backup_file.is_file():
+        raise SystemExit(f"Backup file not found: {backup_file}")
+    if is_sqlite(url):
+        return _restore_sqlite(backup_file, url)
+    return _restore_pg(backup_file, url, safety_dir or DATA_DIR / "backups")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m app.backup", description="Back up or restore the Aadhya ERP database.")
+    parser.add_argument("--dir", type=Path, default=DATA_DIR / "backups", help="folder for backups (default: data/backups)")
+    parser.add_argument("--keep", type=int, default=30, help="how many backups to keep in that folder (0 = all)")
+    parser.add_argument("--restore", type=Path, metavar="FILE", help="restore this backup file (stop the app first)")
+    parser.add_argument("--yes", action="store_true", help="don't ask before restoring")
+    args = parser.parse_args(argv)
+
+    if args.restore:
+        if not args.yes:
+            answer = input(f"Replace the current data with {args.restore.name}? The current data is kept aside. Type YES: ")
+            if answer.strip() != "YES":
+                print("Nothing changed.")
+                return
+        aside = restore(args.restore, safety_dir=args.dir)
+        print(f"Restored {args.restore.name}. The previous data is kept in {aside}. Start the app again.")
+        return
+
+    target = backup(args.dir, args.keep)
+    print(f"Backup saved: {target} ({target.stat().st_size / 1024:.0f} KB)")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(1)

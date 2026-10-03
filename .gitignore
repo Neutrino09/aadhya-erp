@@ -1,0 +1,24 @@
+# local data and secrets
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# macOS
+.DS_Store
+
+# copies of the Claude setup already unpacked into this folder
+aadhya-claude-setup/
+Claude Setup.zip
+
+# test and backup output
+backups/
+test-results/

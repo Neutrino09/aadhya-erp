@@ -1,0 +1,396 @@
+"""Browser check of the real UI on a fresh database (the T2 starter data loads on start).
+
+It starts the app on a spare port, then clicks through: Part Create (with
+validation and a duplicate), Party Create, stock-count import, Stock In,
+production (allowed and blocked), sales (blocked and saved), the Home
+dashboard, delete rules, a custom column and Excel export.
+
+    pip install playwright && playwright install chromium
+    python tests/ui_check.py
+
+Options (environment variables):
+    UI_CHECK_DATABASE_URL  run against PostgreSQL instead of a temporary SQLite file.
+                           Its public schema is wiped first, so use an empty test database.
+    UI_CHECK_PORT          port for the temporary server (default 8766)
+    CHROMIUM_PATH          use this Chromium instead of Playwright's own
+"""
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+import openpyxl
+from playwright.async_api import async_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+SCR = Path(tempfile.mkdtemp(prefix="aadhya-ui-check-"))
+PORT = int(os.getenv("UI_CHECK_PORT", "8766"))
+BASE = f"http://127.0.0.1:{PORT}"
+DATABASE_URL = os.getenv("UI_CHECK_DATABASE_URL", "")
+
+passed = []
+
+
+def ok(msg):
+    passed.append(msg)
+    print("PASS", msg, flush=True)
+
+
+def get(path):
+    with urllib.request.urlopen(BASE + path) as r:
+        return json.loads(r.read())
+
+
+def post(path, body):
+    req = urllib.request.Request(BASE + path, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "X-Requested-With": "aadhya-erp"})
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read())
+
+
+def inv(part_no):
+    return next(r for r in get("/api/inventory") if r["part_no"] == part_no)
+
+
+async def main():
+    url = DATABASE_URL or f"sqlite:///{SCR / 'ui-check.db'}"
+    if DATABASE_URL:
+        from sqlalchemy import create_engine, text
+
+        engine = create_engine(DATABASE_URL)
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+        engine.dispose()
+    env = {**os.environ, "DATABASE_URL": url, "AUTO_SEED": "true", "APP_USERNAME": "", "APP_PASSWORD": ""}
+    server = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(PORT), "--log-level", "warning"],
+        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    try:
+        for _ in range(120):
+            try:
+                get("/api/health")
+                break
+            except Exception:
+                if server.poll() is not None:
+                    sys.exit("The app didn't start:\n" + server.stdout.read().decode())
+                time.sleep(0.25)
+        # ---- fresh database: seed loaded
+        parts = get("/api/parts")
+        items = get("/api/items")
+        assert len(parts) == 49, len(parts)
+        assert [i["item_code"] for i in items] == ["AS-60110", "AS-60111"], items
+        assert all(abs(i["total_cost"] - 17547.96) < 0.005 for i in items), items
+        assert get("/api/parties") == [], "no parties expected on a fresh start"
+        ok("fresh start: 49 parts, 2 items at 17,547.96, no parties")
+
+        # stock-count file for 3 hatracks' worth of every component, Lens Cover left at 0
+        lines = get(f"/api/items/{items[0]['id']}")["lines"]
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Aadhya opening stock"])  # title row above the header
+        ws.append(["Part No.", "Counted Qty", "Rate", "Low Level", "Critical Level"])
+        for ln in lines:
+            counted = 0 if ln["part_no"] == "AP10003" else round(ln["qty"] * 3, 4)
+            ws.append([ln["part_no"], counted, ln["rate"], round(ln["qty"] * 2, 4), round(ln["qty"], 4)])
+        xlsx = SCR / "opening_stock.xlsx"
+        wb.save(xlsx)
+
+        async with async_playwright() as p:
+            chromium = os.getenv("CHROMIUM_PATH")
+            browser = await p.chromium.launch(executable_path=chromium) if chromium else await p.chromium.launch()
+            ctx = await browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
+            pg = await ctx.new_page()
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+            pg.on("console", lambda m: errors.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
+
+            async def goto(route):
+                await pg.goto(f"{BASE}/#/{route}")
+                await pg.wait_for_load_state("networkidle")
+                await pg.wait_for_timeout(300)
+
+            async def toast(text):
+                await pg.locator(".toast", has_text=text).first.wait_for(timeout=5000)
+
+            dlg = pg.locator(".dialog").last
+
+            # ---- Home on an empty stock
+            await goto("home")
+            assert await pg.locator(".kpi", has_text="Total items").locator(".kpi-value").inner_text() == "49"
+            assert "₹0" in await pg.locator(".kpi", has_text="Inventory stock value").inner_text()
+            ok("home dashboard loads on a fresh database")
+
+            # ---- New -> Part Create (validation, create, duplicate)
+            await pg.click("button.menu-btn:has-text('New')")
+            await pg.click(".dropdown-item:has-text('Part Create')")
+            await dlg.wait_for()
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            assert await dlg.locator(".field-error:visible").count() == 4
+            await dlg.get_by_label("Part No.").fill("E2E-001")
+            await dlg.get_by_label("Part Name").fill("Test Bracket")
+            await dlg.get_by_label("Category").fill("Sheet Metal")
+            await dlg.get_by_label("Unit").fill("Nos")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("Part E2E-001 created")
+            ok("Part Create: required-field errors, then create")
+
+            await pg.click("button.menu-btn:has-text('New')")
+            await pg.click(".dropdown-item:has-text('Part Create')")
+            await dlg.wait_for()
+            await dlg.get_by_label("Part No.").fill("ap10001")
+            await dlg.get_by_label("Part Name").fill("Duplicate")
+            await dlg.get_by_label("Category").fill("Plastic Moulded")
+            await dlg.get_by_label("Unit").fill("Nos")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await dlg.locator(".strip.error").wait_for()
+            dup = await dlg.locator(".strip.error").inner_text()
+            assert re.search(r"already", dup, re.I), dup
+            await pg.keyboard.press("Escape")
+            ok(f"Part Create blocks a duplicate Part No. (case-insensitive): {dup.strip()}")
+
+            # ---- New -> Party Create
+            await pg.click("button.menu-btn:has-text('New')")
+            await pg.click(".dropdown-item:has-text('Party Create')")
+            await dlg.wait_for()
+            await dlg.get_by_label("Party Code").fill("FML")
+            await dlg.get_by_label("Party Name").fill("Force Motors Ltd")
+            await dlg.get_by_label("Party Type").select_option("Customer")
+            await dlg.get_by_label("Email").fill("not-an-email")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await dlg.locator(".field-error:visible", has_text="Email").wait_for()
+            await dlg.get_by_label("Email").fill("purchase@example.com")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("Party FML created")
+            ok("Party Create: email check, then create")
+
+            # ---- Inventory: import opening stock (title row above header)
+            await goto("inventory")
+            await pg.click("button:has-text('Import stock count')")
+            await dlg.wait_for()
+            await dlg.locator("input[type=file]").set_input_files(str(xlsx))
+            await dlg.locator("button:has-text('Check file')").click()
+            await dlg.locator(".strip.success", has_text="File looks good").wait_for()
+            await dlg.locator("button:has-text('Import')").click()
+            await toast("Imported:")
+            assert inv("AP10001")["qty_on_hand"] == 15 and inv("AP10003")["qty_on_hand"] == 0
+            assert inv("AP10001")["min_level"] == 10 and inv("AP10001")["critical_level"] == 5
+            ok("stock-count import via the dialog (check, then import)")
+
+            # ---- Stock In through the dialog
+            await pg.click(".page-actions button:has-text('Stock In')")
+            await dlg.wait_for()
+            combo = dlg.get_by_placeholder("Search part no. or name")
+            await combo.fill("AP10003")
+            await pg.keyboard.press("Enter")
+            await dlg.get_by_label("Quantity received").fill("15")
+            await dlg.get_by_label("Rate per unit").fill("63")
+            await dlg.get_by_label("Invoice / GRN no.").fill("GRN-001")
+            await dlg.locator("button:has-text('Save Stock In')").click()
+            await toast("AP10003: +15")
+            assert inv("AP10003")["qty_on_hand"] == 15
+            ok("Stock In: +15 Lens Cover")
+
+            # ---- Production Planning
+            await goto("production")
+            assert await pg.locator(".tab[aria-selected=true]").inner_text() == "Record a set"  # the daily action comes first
+            await pg.click(".tab:has-text('Single item')")
+            qty = pg.locator(".prod-form input[type=number]")
+            await qty.fill("2")
+            await pg.locator(".strip.success", has_text="All 47 components are in stock").wait_for()
+            await pg.click("button:has-text('Confirm production')")
+            await dlg.wait_for()
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("PRD-000001 posted")
+            assert inv("AS-60110")["qty_on_hand"] == 2
+            assert inv("AP10001")["qty_on_hand"] == 5  # 15 - 2 x 5
+            assert inv("AP10003")["qty_on_hand"] == 5  # 15 - 2 x 5
+            ok("production of 2 x AS-60110 consumed components and added finished stock")
+
+            await qty.fill("5")
+            await pg.locator(".strip.error", has_text="Insufficient Stock").wait_for()
+            assert await pg.locator("button:has-text('Confirm production')").is_disabled()
+            short_rows = await pg.locator("tr.row-short").count()
+            assert short_rows == 47, short_rows
+            ok("production of 5 is blocked: Insufficient Stock, confirm disabled, 47 short rows")
+
+            # ---- Record a set: LH + RH together; one hatrack's worth is left, a set needs two
+            await pg.click(".tab:has-text('Record a set')")
+            await qty.fill("1")
+            short = pg.locator(".strip.error", has_text="short for 1 × T2-SET (1 × AS-60110 + 1 × AS-60111)")
+            await short.wait_for()
+            assert "and 44 more parts" in await short.inner_text()  # names the first three short parts
+            assert await pg.locator("button:has-text('Record set')").is_disabled()
+            assert await pg.locator("tr.row-short").count() == 47
+            await pg.click(".tab:has-text('Single item')")  # the screen remembers the last tab (checked further down)
+            ok("Record a set: 1 × T2-SET blocked while stock covers only one hatrack; short parts named")
+
+            # ---- Sales
+            await goto("sales")
+            await pg.click(".page-actions button:has-text('New Sale')")
+            await dlg.wait_for()
+            await dlg.get_by_placeholder("Search party code or name").fill("FML")
+            await pg.keyboard.press("Enter")
+            await dlg.get_by_placeholder("Search part no. or name").fill("AS-60110")
+            await pg.keyboard.press("Enter")
+            await dlg.get_by_label("Quantity").fill("5")
+            await dlg.get_by_label("Rate per unit").fill("25381.53")
+            await dlg.locator("button:has-text('Save Sale')").click()
+            await dlg.locator(".strip.error", has_text="Insufficient Stock").wait_for()
+            ok("sale of 5 blocked: " + (await dlg.locator(".strip.error").inner_text()).strip())
+            await dlg.get_by_label("Quantity").fill("1")
+            amount = await dlg.locator("input[readonly]").input_value()
+            assert amount == "₹25,381.53", amount
+            await dlg.locator("button:has-text('Save Sale')").click()
+            await toast("SAL-000001 saved")
+            assert inv("AS-60110")["qty_on_hand"] == 1
+            ok("sale of 1 x AS-60110 saved; finished stock 2 -> 1")
+
+            # ---- Home reflects everything
+            await goto("home")
+            sales_kpi = await pg.locator(".kpi", has_text="Total sales").locator(".kpi-value").inner_text()
+            assert sales_kpi == "₹25,382", sales_kpi
+            assert await pg.locator("td", has_text="SAL-000001").count() >= 1 or await pg.locator(".cell-main", has_text="SAL-000001").count() >= 1
+            assert await pg.locator(".cell-main", has_text="PRD-000001").count() == 0  # production shows in movements by part
+            moves = await pg.locator(".card", has_text="Recent inventory transactions").inner_text()
+            assert "Sale" in moves and "SAL-000001" in moves, moves[:300]
+            await pg.screenshot(path=str(SCR / "home-after.png"), full_page=True)
+            ok(f"home: total sales {sales_kpi}, recent sale and movements listed")
+
+            # ---- Part Master: used part can't be deleted, unused one can
+            await goto("parts")
+            await pg.get_by_placeholder("Search part no., name, description…").fill("AP10001")
+            await pg.locator("tr", has_text="AP10001").get_by_title("More actions").click()
+            assert await pg.locator(".popmenu button:has-text('Delete')").is_disabled()
+            await pg.keyboard.press("Escape")
+            await pg.get_by_placeholder("Search part no., name, description…").fill("E2E-001")
+            await pg.locator("tr", has_text="E2E-001").get_by_title("More actions").click()
+            await pg.click(".popmenu button:has-text('Delete')")
+            await dlg.wait_for()
+            await dlg.locator(".dialog-foot .btn.danger").click()
+            await toast("E2E-001 deleted")
+            ok("Part Master: Delete disabled for a used part; unused part deleted")
+
+            # ---- A temporary (TMP-) code is edited in Part Master; stock, history and item lines follow
+            await goto("items/1")
+            assert await pg.locator("tbody .temp-note").count() == 11
+            await goto("parts")
+            search = pg.get_by_placeholder("Search part no., name, description…")
+            await search.fill("TMP-")
+            await pg.wait_for_timeout(500)
+            assert await pg.locator("table.data tbody tr").count() == 11
+            assert await pg.locator("table.data tbody .temp-note").count() == 11
+            held = inv("TMP-SEALANT")["qty_on_hand"]
+            assert held == 1, held  # 3 counted, 2 used by the production above
+            await search.fill("TMP-SEALANT")
+            await pg.wait_for_timeout(500)
+            await pg.locator("tr", has_text="TMP-SEALANT").get_by_title("Edit", exact=True).click()
+            await dlg.wait_for()
+            await dlg.get_by_label("Part No.").fill("PU-SEAL-01")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("Part PU-SEAL-01 saved")
+            await search.fill("TMP-")
+            await pg.wait_for_timeout(500)
+            assert await pg.locator("table.data tbody tr").count() == 10
+            assert inv("PU-SEAL-01")["qty_on_hand"] == held
+            sealant_id = inv("PU-SEAL-01")["part_id"]
+            moves = get(f"/api/inventory/transactions?part_id={sealant_id}")
+            assert len(moves) >= 2 and all(m["part_no"] == "PU-SEAL-01" for m in moves), moves
+            await goto("items/1")
+            assert await pg.locator("tr", has_text="PU-SEAL-01").count() == 1
+            assert await pg.locator("tr", has_text="TMP-SEALANT").count() == 0
+            assert await pg.locator("tbody .temp-note").count() == 10
+            await goto("inventory")
+            await pg.get_by_placeholder("Search part no. or name…").fill("PU-SEAL-01")
+            await pg.wait_for_timeout(500)
+            assert await pg.locator("table.data tbody tr", has_text="PU-SEAL-01").count() == 1
+            ok("TMP-SEALANT renamed to PU-SEAL-01 in Part Master: stock, history and item lines follow; 10 temporary codes left")
+            await goto("parts")  # the steps below work on Part Master
+
+            # ---- Custom column without code changes
+            await pg.click(".page-actions button:has-text('Columns')")
+            await dlg.wait_for()
+            await dlg.get_by_placeholder("e.g. Drawing Number").fill("Drawing No.")
+            await dlg.locator("button:has-text('Add column')").click()
+            await toast('Column "Drawing No." added')
+            await dlg.locator("button:has-text('Done')").click()
+            await pg.locator("th", has_text="Drawing No.").wait_for()
+            ok("Columns: 'Drawing No.' added and shown in Part Master")
+
+            # ---- Export
+            async with pg.expect_download() as info:
+                await pg.click(".page-actions button:has-text('Export')")
+            download = await info.value
+            out = SCR / "part_master.xlsx"
+            await download.save_as(out)
+            ws = openpyxl.load_workbook(out).active
+            header = [c.value for c in ws[1]]
+            assert "Part No." in header and "Drawing No." in header, header
+            assert ws.max_row == 50, ws.max_row  # header + 49 parts
+            ok(f"Part Master export: {ws.max_row - 1} parts, columns {header}")
+
+            # ---- Item Master Data: cost footer matches the header
+            await goto("items/1")
+            foot = await pg.locator("tfoot").inner_text()
+            head = await pg.locator(".detail-figs").inner_text()
+            assert "₹17,547.96" in foot and "₹17,547.96" in head, (foot, head)
+            ok("Item Master Data: footer sum equals cost per item (₹17,547.96)")
+
+            # ---- Record a set, for real: receive two hatracks' worth, record 1 × T2-SET from the screen
+            for ln in lines:
+                post("/api/inventory/receipt", {"part_id": ln["part_id"], "qty": round(ln["qty"] * 2, 4)})
+            lh_before, rh_before = inv("AS-60110")["qty_on_hand"], inv("AS-60111")["qty_on_hand"]
+            vent_before = inv("AP10002")["qty_on_hand"]
+            await goto("production")
+            assert await pg.locator(".tab[aria-selected=true]").inner_text() == "Single item"  # remembered from before
+            await pg.click(".tab:has-text('Record a set')")
+            await pg.locator(".prod-form input[type=number]").fill("1")
+            await pg.locator(".strip.success", has_text="All 47 components are in stock for 1 × T2-SET").wait_for()
+            await pg.locator(".card-head button:has-text('Record set')").click()
+            await dlg.wait_for()
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("1 × T2-SET recorded: PRD-000002, PRD-000003")
+            assert inv("AS-60110")["qty_on_hand"] == lh_before + 1 and inv("AS-60111")["qty_on_hand"] == rh_before + 1
+            assert inv("AP10002")["qty_on_hand"] == vent_before - 12  # 6 air vents per hatrack x 2
+            await pg.locator("td", has_text="1 × T2-SET").first.wait_for()
+            assert await pg.locator("td", has_text="1 × T2-SET").count() == 2
+            ok("Record a set: 1 × T2-SET posted PRD-000002 (LH) + PRD-000003 (RH); stock and history updated")
+
+            # ---- Sets dialog: create a set, see it offered, delete it
+            await pg.click(".page-actions button:has-text('Sets')")
+            await dlg.wait_for()
+            await dlg.locator("button:has-text('New set')").click()
+            form = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="New set"))
+            await form.get_by_placeholder("e.g. T2-SET").fill("LH-ONLY")
+            await form.get_by_placeholder("e.g. T2 hatrack set (LH + RH)").fill("Spare LH hatrack")
+            await form.locator(".set-lines select").select_option(label="AS-60110 — Hatrack Assembly LH T2")
+            await form.locator("button:has-text('Create set')").click()
+            await toast("Set LH-ONLY created")
+            sets_dlg = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="Sets"))
+            await sets_dlg.locator("tr", has_text="LH-ONLY").wait_for()
+            assert await sets_dlg.locator("tr", has_text="T2-SET").get_by_title("Delete T2-SET").count() == 0  # used: no delete
+            await sets_dlg.get_by_title("Delete LH-ONLY").click()
+            await pg.locator(".dialog", has_text="Delete set LH-ONLY?").locator(".btn.danger").click()
+            await sets_dlg.locator("tr", has_text="LH-ONLY").wait_for(state="detached")
+            await pg.keyboard.press("Escape")
+            ok("Sets: a new set is created and deleted; the recorded T2-SET can't be deleted")
+
+            # 409s are the expected refusals above (duplicate Part No., sale beyond stock)
+            unexpected = [e for e in errors if "status of 409" not in e]
+            assert not unexpected, unexpected
+            ok(f"no unexpected browser errors ({len(errors)} expected 409 refusals logged)")
+            await browser.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+    print(f"\n{len(passed)} checks passed ({'PostgreSQL' if DATABASE_URL else 'SQLite'}); files in {SCR}")
+
+
+asyncio.run(main())
