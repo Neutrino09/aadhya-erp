@@ -29,9 +29,9 @@ fi
 # uvicorn reads FORWARDED_ALLOW_IPS (the HTTPS proxy's address, online only) from the environment
 # when it starts, before the app reads .env, so take it from .env here.
 if [ -z "${FORWARDED_ALLOW_IPS:-}" ] && [ -f .env ]; then
-  # same reading as the app's: last line wins, Windows line endings and surrounding quotes removed
+  # same reading as the app's (app/config.py): first line wins, Windows line endings and surrounding quotes removed
   FORWARDED_ALLOW_IPS="$(tr -d '\r' < .env | sed -n 's/^[[:space:]]*FORWARDED_ALLOW_IPS[[:space:]]*=[[:space:]]*//p' \
-    | tail -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")"
+    | head -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")"
   if [ -n "$FORWARDED_ALLOW_IPS" ]; then export FORWARDED_ALLOW_IPS; fi
 fi
 
