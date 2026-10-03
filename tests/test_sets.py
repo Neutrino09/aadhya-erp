@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from app import database, migrate
+from conftest import add_user, log_in
 
 
 def _t2_set(c):
@@ -209,6 +210,8 @@ def test_upgrade_adds_the_t2_set_to_an_existing_database(empty_client):
 
     migrate.upgrade(url)
     database.configure(url)
+    add_user("owner", "owner")  # the rebuilt database has no users yet
+    log_in(empty_client, "owner")
     t2 = _t2_set(empty_client)
     assert [(line["item_code"], line["qty"]) for line in t2["lines"]] == [("AS-60110", 1.0), ("AS-60111", 1.0)]
     old = empty_client.get("/api/production").json()

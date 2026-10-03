@@ -157,20 +157,7 @@ def test_client_header_required_for_changes(client):
 
     from app.main import app
 
-    bare = TestClient(app)
+    bare = TestClient(app, cookies=client.cookies)  # logged in, but without the app's header
     r = bare.post("/api/parts", json={"part_no": "X", "part_name": "X", "category": "X", "unit": "Nos"})
     assert r.status_code == 403
     assert bare.get("/api/parts").status_code == 200
-
-
-def test_optional_login(client):
-    from app.config import settings
-
-    settings.app_username, settings.app_password = "office", "s3cret"
-    try:
-        assert client.get("/api/parts").status_code == 401
-        assert client.get("/api/health").status_code == 200
-        assert client.get("/api/parts", auth=("office", "s3cret")).status_code == 200
-        assert client.get("/api/parts", auth=("office", "wrong")).status_code == 401
-    finally:
-        settings.app_username, settings.app_password = "", ""

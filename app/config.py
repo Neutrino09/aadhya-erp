@@ -52,6 +52,14 @@ def _bool(name: str, default: bool) -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
+def _int(name: str, default: int) -> int:
+    value = (os.getenv(name) or "").strip()
+    try:
+        return int(value) if value else default
+    except ValueError:
+        raise SystemExit(f"{name} in .env must be a whole number, not '{value}'.") from None
+
+
 class Settings:
     def __init__(self) -> None:
         # PostgreSQL, e.g. postgresql+psycopg://aadhya:password@127.0.0.1:5432/aadhya
@@ -61,9 +69,12 @@ class Settings:
         # Load the T2 hatrack starter data the first time the database is empty.
         self.auto_seed: bool = _bool("AUTO_SEED", True)
         self.company_name: str = os.getenv("COMPANY_NAME") or "Aadhya"
-        # Optional single shared login (HTTP Basic). Leave empty on a trusted office network.
-        self.app_username: str = os.getenv("APP_USERNAME", "")
-        self.app_password: str = os.getenv("APP_PASSWORD", "")
+        # Logins (each person has their own; see app/auth.py). A login lasts this many days without use,
+        # and at most SESSION_MAX_DAYS in all.
+        self.session_idle_days: int = _int("SESSION_IDLE_DAYS", 14)
+        self.session_max_days: int = _int("SESSION_MAX_DAYS", 30)
+        # Send the login cookie only over HTTPS. Must be true online; false on the Mac (plain http://localhost).
+        self.cookie_secure: bool = _bool("COOKIE_SECURE", False)
 
     def require_database_url(self) -> str:
         if not self.database_url:

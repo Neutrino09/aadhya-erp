@@ -4,20 +4,21 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
-import base64
 import logging
 import re
-import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
 
-from . import __version__, database, migrate, seed
+from . import __version__, auth, database, migrate, seed
 from .config import WEB_DIR, settings
+from .permissions import CurrentUser
+from .routers import auth as auth_routes
 from .routers import inventory, items, meta, parties, parts, production, sales, sets
 from .schemas import FIELD_LABELS
 from .services.common import AppError
@@ -40,37 +41,55 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Aadhya ERP", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+# The API description lives under /api/ too, so it needs a login like everything else there.
+app = FastAPI(
+    title="Aadhya ERP", version=__version__, lifespan=lifespan,
+    docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json",
+)
 
 CLIENT_HEADER = "aadhya-erp"
 
 
-def _authorized(request: Request) -> bool:
-    if not (settings.app_username and settings.app_password):
-        return True
-    header = request.headers.get("authorization", "")
-    if not header.lower().startswith("basic "):
-        return False
+# Open without a login. Everything else under /api/ needs one.
+PUBLIC_API = {"/api/health", "/api/auth/login", "/api/auth/logout"}
+# What someone with a temporary password may do before choosing their own.
+TEMPORARY_PASSWORD_API = {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}
+
+
+def _lookup(token: str | None) -> CurrentUser | None:
+    db = database.state.write_session()
     try:
-        user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
-    except (ValueError, UnicodeDecodeError):
-        return False
-    return secrets.compare_digest(user, settings.app_username) and secrets.compare_digest(
-        password, settings.app_password
-    )
+        found = auth.session_user(db, token)
+        if found is None:
+            return None
+        _sess, user = found
+        return CurrentUser(user.id, user.username, user.full_name, user.role, user.must_change_password, token or "")
+    finally:
+        db.close()
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
-    if path != "/api/health" and not _authorized(request):
-        return Response("Login required", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Aadhya ERP"'})
-    # Changes must come from the app itself (blocks cross-site form posts).
-    if path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    is_api = path.startswith("/api/")
+    # Changes must come from the app itself (blocks cross-site form posts, login included).
+    if is_api and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         if request.headers.get("x-requested-with") != CLIENT_HEADER:
             return JSONResponse({"detail": "Request blocked: open the app in the browser and try again."}, 403)
+    if is_api and path not in PUBLIC_API:
+        try:
+            user = await run_in_threadpool(_lookup, request.cookies.get(auth.COOKIE_NAME))
+        except OperationalError as exc:
+            return await database_unavailable_handler(request, exc)
+        if user is None:
+            return JSONResponse({"detail": "Please log in.", "login_required": True}, 401)
+        if user.must_change_password and path not in TEMPORARY_PASSWORD_API:
+            return JSONResponse(
+                {"detail": "Choose a new password before using the app.", "password_change_required": True}, 403
+            )
+        request.state.user = user
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store" if path.startswith("/api/") else "no-cache"
+    response.headers["Cache-Control"] = "no-store" if is_api else "no-cache"
     return response
 
 
@@ -124,6 +143,8 @@ async def validation_handler(_request: Request, exc: RequestValidationError):
     return JSONResponse({"detail": errors[0] if errors else "Invalid input", "errors": errors}, status_code=422)
 
 
+app.include_router(auth_routes.router)
+app.include_router(auth_routes.users_router)
 for module in (meta, parts, parties, items, inventory, production, sets, sales):
     app.include_router(module.router)
 

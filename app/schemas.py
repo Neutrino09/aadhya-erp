@@ -212,4 +212,45 @@ FIELD_LABELS = {
     "critical_level": "Critical level",
     "label": "Column name",
     "type": "Column type",
+    "username": "User name",
+    "password": "Password",
+    "full_name": "Full name",
+    "role": "Role",
+    "is_active": "Active",
+    "current_password": "Current password",
+    "new_password": "New password",
 }
+
+
+# ---------- logins and users ----------
+# Passwords are never trimmed: a space at the start or end is part of the password.
+
+class _Secret(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=False, extra="ignore")
+
+
+class LoginIn(_Secret):
+    username: str = Field(max_length=40)
+    password: str = Field(max_length=128)
+
+
+class PasswordChangeIn(_Secret):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(max_length=128)
+
+
+class PasswordResetIn(_Secret):
+    password: str = Field(max_length=128)
+
+
+class UserIn(_Secret):
+    username: str = Field(max_length=40)
+    full_name: str = Field(max_length=120)
+    role: Literal["owner", "floor", "accounts", "viewer"]
+    password: str = Field(max_length=128)
+
+
+class UserUpdate(_Model):
+    full_name: str = Field(max_length=120)
+    role: Literal["owner", "floor", "accounts", "viewer"]
+    is_active: bool
