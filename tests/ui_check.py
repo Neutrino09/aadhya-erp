@@ -17,6 +17,7 @@ Options (environment variables):
     CHROMIUM_PATH          use this Chromium instead of Playwright's own
 """
 import asyncio
+import contextlib
 import http.cookiejar
 import json
 import os
@@ -39,6 +40,38 @@ DATABASE_URL = os.getenv("UI_CHECK_DATABASE_URL", "")
 
 passed = []
 SHOT = {}  # the browser page, for a screenshot when a step fails
+SERVER_LOG = SCR / "server.log"  # the app's own output (a pipe nobody reads can fill up and stall it)
+API_LOG = []  # the last API responses the browser saw, printed when a step fails
+
+
+@contextlib.asynccontextmanager
+async def playwright_kept_open():
+    """Like `async with async_playwright()`, but a failing step gets its screenshot taken
+    while the browser is still open (afterwards it is too late)."""
+    p = await async_playwright().start()
+    try:
+        yield p
+    except BaseException:
+        await save_failure()
+        raise
+    finally:
+        await p.stop()
+
+
+async def save_failure():
+    page = SHOT.pop("page", None)
+    if page is None:
+        return
+    try:
+        await page.screenshot(path=str(SCR / "failure.png"), full_page=True)
+        print(f"Screenshot of the failing step: {SCR / 'failure.png'}", flush=True)
+        dialogs = page.locator(".dialog")
+        if await dialogs.count():
+            print("Open dialog text:\n" + (await dialogs.last.inner_text())[:1500], flush=True)
+    except Exception as exc:  # noqa: BLE001 - the browser may already be gone
+        print(f"(no screenshot: {exc})", flush=True)
+    print("Last API responses:\n  " + "\n  ".join(API_LOG[-12:]), flush=True)
+    print(f"Server output: {SERVER_LOG}", flush=True)
 OWNER, OWNER_PASSWORD = "owner", "ui-check-owner-pass"
 JAR = http.cookiejar.CookieJar()
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(JAR))
@@ -78,7 +111,7 @@ async def main():
     env = {**os.environ, "DATABASE_URL": url, "AUTO_SEED": "true", "COOKIE_SECURE": "false"}
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(PORT), "--log-level", "warning"],
-        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=ROOT, env=env, stdout=SERVER_LOG.open("wb"), stderr=subprocess.STDOUT,
     )
     try:
         for _ in range(120):
@@ -87,7 +120,7 @@ async def main():
                 break
             except Exception:
                 if server.poll() is not None:
-                    sys.exit("The app didn't start:\n" + server.stdout.read().decode())
+                    sys.exit("The app didn't start:\n" + SERVER_LOG.read_text(errors="replace"))
                 time.sleep(0.25)
         subprocess.run(
             [sys.executable, "-m", "app.create_owner", "--username", OWNER, "--name", "Test Owner"],
@@ -115,12 +148,14 @@ async def main():
         xlsx = SCR / "opening_stock.xlsx"
         wb.save(xlsx)
 
-        async with async_playwright() as p:
+        async with playwright_kept_open() as p:
             chromium = os.getenv("CHROMIUM_PATH")
             browser = await p.chromium.launch(executable_path=chromium) if chromium else await p.chromium.launch()
             ctx = await browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
             pg = await ctx.new_page()
             SHOT["page"] = pg
+            pg.on("response", lambda r: API_LOG.append(f"{r.request.method} {r.url.replace(BASE, '')} -> {r.status}")
+                  if "/api/" in r.url else None)
             errors = []
             pg.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
             pg.on("console", lambda m: errors.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
@@ -134,6 +169,16 @@ async def main():
                 await pg.locator(".toast", has_text=text).first.wait_for(timeout=5000)
 
             dlg = pg.locator(".dialog").last
+
+            async def dialog_ready():
+                # The dialog moves focus to its first field on the next animation frame. On a busy page that
+                # frame can come late and pull focus away mid-typing (text lands in the wrong field), so
+                # wait for the focus to arrive before filling anything.
+                await dlg.wait_for()
+                await pg.wait_for_function(
+                    "() => { const d = [...document.querySelectorAll('.dialog')].pop();"
+                    " return !!d && d.contains(document.activeElement); }"
+                )
 
             # ---- Login screen: nothing shows before logging in
             await goto("home")
@@ -157,7 +202,7 @@ async def main():
             # ---- New -> Part Create (validation, create, duplicate)
             await pg.click("button.menu-btn:has-text('New')")
             await pg.click(".dropdown-item:has-text('Part Create')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.locator(".dialog-foot .btn.primary").click()
             assert await dlg.locator(".field-error:visible").count() == 4
             await dlg.get_by_label("Part No.").fill("E2E-001")
@@ -170,7 +215,7 @@ async def main():
 
             await pg.click("button.menu-btn:has-text('New')")
             await pg.click(".dropdown-item:has-text('Part Create')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.get_by_label("Part No.").fill("ap10001")
             await dlg.get_by_label("Part Name").fill("Duplicate")
             await dlg.get_by_label("Category").fill("Plastic Moulded")
@@ -185,7 +230,7 @@ async def main():
             # ---- New -> Party Create
             await pg.click("button.menu-btn:has-text('New')")
             await pg.click(".dropdown-item:has-text('Party Create')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.get_by_label("Party Code").fill("FML")
             await dlg.get_by_label("Party Name").fill("Force Motors Ltd")
             await dlg.get_by_label("Party Type").select_option("Customer")
@@ -200,7 +245,7 @@ async def main():
             # ---- Inventory: import opening stock (title row above header)
             await goto("inventory")
             await pg.click("button:has-text('Import stock count')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.locator("input[type=file]").set_input_files(str(xlsx))
             await dlg.locator("button:has-text('Check file')").click()
             await dlg.locator(".strip.success", has_text="File looks good").wait_for()
@@ -212,7 +257,7 @@ async def main():
 
             # ---- Stock In through the dialog
             await pg.click(".page-actions button:has-text('Stock In')")
-            await dlg.wait_for()
+            await dialog_ready()
             combo = dlg.get_by_placeholder("Search part no. or name")
             await combo.fill("AP10003")
             await pg.keyboard.press("Enter")
@@ -232,7 +277,7 @@ async def main():
             await qty.fill("2")
             await pg.locator(".strip.success", has_text="All 47 components are in stock").wait_for()
             await pg.click("button:has-text('Confirm production')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.locator(".dialog-foot .btn.primary").click()
             await toast("PRD-000001 posted")
             assert inv("AS-60110")["qty_on_hand"] == 2
@@ -261,7 +306,7 @@ async def main():
             # ---- Sales
             await goto("sales")
             await pg.click(".page-actions button:has-text('New Sale')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.get_by_placeholder("Search party code or name").fill("FML")
             await pg.keyboard.press("Enter")
             await dlg.get_by_placeholder("Search part no. or name").fill("AS-60110")
@@ -299,7 +344,7 @@ async def main():
             await pg.get_by_placeholder("Search part no., name, description…").fill("E2E-001")
             await pg.locator("tr", has_text="E2E-001").get_by_title("More actions").click()
             await pg.click(".popmenu button:has-text('Delete')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.locator(".dialog-foot .btn.danger").click()
             await toast("E2E-001 deleted")
             ok("Part Master: Delete disabled for a used part; unused part deleted")
@@ -318,7 +363,7 @@ async def main():
             await search.fill("TMP-SEALANT")
             await pg.wait_for_timeout(500)
             await pg.locator("tr", has_text="TMP-SEALANT").get_by_title("Edit", exact=True).click()
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.get_by_label("Part No.").fill("PU-SEAL-01")
             await dlg.locator(".dialog-foot .btn.primary").click()
             await toast("Part PU-SEAL-01 saved")
@@ -342,7 +387,7 @@ async def main():
 
             # ---- Custom column without code changes
             await pg.click(".page-actions button:has-text('Columns')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.get_by_placeholder("e.g. Drawing Number").fill("Drawing No.")
             await dlg.locator("button:has-text('Add column')").click()
             await toast('Column "Drawing No." added')
@@ -380,7 +425,7 @@ async def main():
             await pg.locator(".prod-form input[type=number]").fill("1")
             await pg.locator(".strip.success", has_text="All 47 components are in stock for 1 × T2-SET").wait_for()
             await pg.locator(".card-head button:has-text('Record set')").click()
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.locator(".dialog-foot .btn.primary").click()
             await toast("1 × T2-SET recorded: PRD-000002, PRD-000003")
             assert inv("AS-60110")["qty_on_hand"] == lh_before + 1 and inv("AS-60111")["qty_on_hand"] == rh_before + 1
@@ -391,7 +436,7 @@ async def main():
 
             # ---- Sets dialog: create a set, see it offered, delete it
             await pg.click(".page-actions button:has-text('Sets')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.locator("button:has-text('New set')").click()
             form = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="New set"))
             await form.get_by_placeholder("e.g. T2-SET").fill("LH-ONLY")
@@ -413,7 +458,7 @@ async def main():
             await pg.click(".popmenu button:has-text('Users')")
             await pg.locator(".page-title", has_text="Users").wait_for()
             await pg.click(".page-actions button:has-text('Add user')")
-            await dlg.wait_for()
+            await dialog_ready()
             await dlg.get_by_label("User name").fill("ravi")
             await dlg.get_by_label("Full name").fill("Ravi Kumar")
             await dlg.get_by_label("Role").select_option("floor")
@@ -451,12 +496,7 @@ async def main():
             ok(f"no unexpected browser errors ({len(errors)} expected 401/409 refusals logged)")
             await browser.close()
     except BaseException:
-        if SHOT.get("page"):
-            try:
-                await SHOT["page"].screenshot(path=str(SCR / "failure.png"), full_page=True)
-                print(f"Screenshot of the failing step: {SCR / 'failure.png'}", flush=True)
-            except Exception:  # noqa: BLE001 - the browser may already be gone
-                pass
+        await save_failure()  # a failure before the browser opened, or after it closed
         raise
     finally:
         server.terminate()
