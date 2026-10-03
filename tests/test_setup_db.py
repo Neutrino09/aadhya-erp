@@ -19,13 +19,21 @@ needs_postgres = pytest.mark.skipif(not TEST_URL, reason="needs TEST_DATABASE_UR
 needs_admin = pytest.mark.skipif(not ADMIN_URL, reason="needs TEST_PG_ADMIN_URL (PostgreSQL administrator)")
 
 
-def _server_checks_passwords(url: str) -> bool:
-    """False when the server lets local users in without a password ("trust" in pg_hba.conf,
-    the Postgres.app default on a Mac); then a wrong password can't be refused."""
-    wrong = make_url(url).set(password="definitely-wrong").render_as_string(hide_password=False)
+def _server_checks_passwords(url: str, user: str | None = None, dbname: str | None = None) -> bool:
+    """False when the server lets this user in without a password ("trust" in pg_hba.conf,
+    the Postgres.app default on a Mac); then a wrong password can't be refused.
+
+    Asks psycopg directly, not the code under test. Set REQUIRE_PASSWORD_AUTH=1 on a server that
+    must check passwords (cloud, CI) so these tests can never be skipped there."""
+    if os.getenv("REQUIRE_PASSWORD_AUTH"):
+        return True
+    u = make_url(url)
     try:
-        database.check_connection(wrong)
-    except database.DatabaseUnavailable:
+        psycopg.connect(
+            host=u.host, port=u.port, user=user or u.username, password="never-set-password",
+            dbname=dbname or u.database, connect_timeout=5,
+        ).close()
+    except psycopg.OperationalError:
         return True
     return False
 
@@ -180,7 +188,7 @@ def test_provision_creates_the_user_and_database_and_can_run_again(tmp_path):
         with connect(db_user, "second-password", db_name) as conn:
             conn.execute("CREATE TABLE keep_me (id integer)")
             conn.commit()
-        if _server_checks_passwords(ADMIN_URL):  # a "trust" server lets the old password in too
+        if _server_checks_passwords(ADMIN_URL, db_user, db_name):  # a "trust" server lets the old password in too
             with pytest.raises(psycopg.OperationalError):
                 connect(db_user, "first-password", db_name)
         assert setup_db.provision(admin_conn, db_name, db_user, "third-password") is False

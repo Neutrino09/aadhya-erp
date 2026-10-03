@@ -2,6 +2,11 @@
 
 Ask these in plain words when the work reaches them. Never guess an answer. Move a question to docs/DECISIONS.md once answered.
 
+## From Phase 0 (3 Oct 2026)
+- This Mac already had a database called `aadhya` (49 parts, the T2 items and set, and 2 stock movements) from an earlier copy of the app, probably the folder "aadhya-erp" or "aadhya-erp 2" in Downloads. Is any of that real data to keep? If not, should the old database and the two old folders be removed? Phase 0 used a new database `aadhya_p0` and left it alone.
+- The plan says a private git repository. It is local only right now. Should it go to a private GitHub repository, and under which account?
+- PostgreSQL version: the Mac runs 18.6, but the docs and Docker set-up say 16. All tests pass on 18. Which version should the online database use? 18 is suggested, so the Mac and the server match. Backups made on the Mac with PostgreSQL 18 may not restore into a 16 server.
+
 ## Needed before Phase 1 can finish
 - Hosting: which provider? Claude Code compares two or three options (cost per month, effort, India region) and Aadish decides. What monthly budget is acceptable?
 - Web address: own domain name, or the provider's address to start?

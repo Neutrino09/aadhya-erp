@@ -1,6 +1,6 @@
 # Current state: Aadhya ERP v1.2.1 (T2 only)
 
-Last updated 30 Sep 2026. Runs on Aadish's Mac only (Postgres.app, Python 3.11). Update this file after every task.
+Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with PostgreSQL 18.6, Python 3.11.1). Update this file after every task.
 
 ## What the app does
 - Home dashboard (live, refreshes every 15 s): stock value, critical stock value, total sales, total items, low stock, out of stock, stock by category, recent movements, recent sales.
@@ -33,8 +33,21 @@ Last updated 30 Sep 2026. Runs on Aadish's Mac only (Postgres.app, Python 3.11).
 - Finished goods are valued at material cost. All stock starts at 0.
 
 ## Testing status
-- pytest: 71 pass on PostgreSQL 16 (2 SQLite-only skipped), 63 on SQLite. Browser check `tests/ui_check.py` (21 steps) passes on both.
-- NOT run: a real Mac or Windows PC, Docker images. Mac behaviour was only simulated.
+- 3 Oct 2026, run on Aadish's real Mac (Apple silicon, macOS 15.2, Postgres.app PostgreSQL 18.6, Python 3.11.1):
+  - pytest on PostgreSQL 18.6 (with TEST_PG_ADMIN_URL): 73 pass, 3 skipped (2 SQLite-only; 1 wrong-password check, because Postgres.app trusts local logins and never refuses a password).
+  - pytest on SQLite: 65 pass, 11 skipped.
+  - Browser check `tests/ui_check.py` on PostgreSQL: 21 of 21 pass.
+  - `start.command` opens the app (version 1.2.1, starter data loaded, dashboard loads). `backup.sh` writes a backup to data/backups.
+- Before that (30 Sep): 71 pass on PostgreSQL 16 in a simulated set-up.
+- NOT run: Windows PC, Docker images, a restore from backup on the Mac.
+
+## Phase 0 set-up on the Mac (3 Oct 2026)
+- Git repository in this folder, branch main, local only (no remote yet). Commits are made as "Aadish" with his email, set for this repository only.
+- This folder uses its own database `aadhya_p0` (user `aadhya_p0`, password in .env). An older `aadhya` database from an earlier copy of the app also exists on this Mac and was not touched (see docs/OPEN_QUESTIONS.md).
+- Postgres.app trusts every connection from the Mac itself (pg_hba.conf "trust"), so database passwords are not checked locally. It only listens on localhost, so other machines can't reach the database. The app on port 8000 can be reached by anyone on the same Wi-Fi without a login. Phase 1 fixes this.
+- Test database: `aadhya_test` (wiped by every test run). Run the PostgreSQL tests with
+  `TEST_DATABASE_URL=postgresql+psycopg://amitjain@127.0.0.1:5432/aadhya_test TEST_PG_ADMIN_URL=postgresql+psycopg://amitjain@127.0.0.1:5432/postgres .venv/bin/python -m pytest`
+- On a server that must check passwords (the cloud database, CI) also set `REQUIRE_PASSWORD_AUTH=1`, so the password tests fail there instead of skipping.
 
 ## Known limits
 - No separate users or permissions. No undo for a confirmed production run, set or sale (correct with a stock adjustment).
