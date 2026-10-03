@@ -44,7 +44,7 @@ def post(body: ProductionIn, audit: Audit = Depends(auditor), db: Session = Depe
     doc_date = body.doc_date or today()
     order = production.post_production(db, item_id=body.item_id, qty=body.qty, doc_date=doc_date, note=body.note)
     audit.log(db, "production.item", f"Recorded {order.number}: {trail.qty(order.qty)} × {order.part.part_no} "
-              f"for {doc_date.isoformat()}", entity_id=order.id,
+              f"for {trail.day(doc_date)}", entity_id=order.id,
               details={"number": order.number, "part_no": order.part.part_no, "qty": order.qty,
                        "doc_date": doc_date, "note": body.note})
     db.commit()

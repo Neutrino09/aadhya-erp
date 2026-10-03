@@ -55,7 +55,10 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 
 ## 3 Oct 2026 (Phase 1, task 3: audit trail; technical choices by Claude Code)
 - One audit_log table, written in the same database transaction as the change it describes, so there is never a change without its record or a record without its change.
-- Nothing can change or delete it: PostgreSQL triggers refuse UPDATE, DELETE and TRUNCATE. It is kept forever.
+- PostgreSQL triggers refuse UPDATE, DELETE and TRUNCATE on it, so the app (or a bug in it) can't change or delete it. It is kept forever.
+- What that does not stop: anyone with the database password, which the app itself uses and which owns the table, or with shell access to the server, can switch the triggers off. A stronger setup would use a separate database user for migrations and give the app's user only INSERT and SELECT on audit_log, plus regular off-machine copies. Planned with the DigitalOcean deployment. (Reviewer, task 3.)
+- A backup restore and loading the starter data are recorded as "server" entries. A restore takes the trail back to the backup's time; newer entries stay in the copy the restore sets aside.
+- Imports record which rows changed, with old and new values, not just counts.
 - Each entry stores the user, plus their name and role at that moment, the area, a plain-words summary, details (old and new values for edits), the time and the network address. Passwords are never recorded.
 - Trial runs of imports (Check) and refused actions (Insufficient Stock, no permission) record nothing, because nothing changed.
 - Only the owner can read it.

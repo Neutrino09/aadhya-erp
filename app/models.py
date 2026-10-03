@@ -352,8 +352,9 @@ class LoginAttempt(Base):
 class AuditEntry(Base):
     """Who did what, and when. Written in the same transaction as the change it describes.
 
-    Never changed or deleted: the database refuses UPDATE and DELETE on this table (triggers made by
-    migration 0005), so not even a bug in the app can rewrite it.
+    Never changed or deleted by the app: the database refuses UPDATE, DELETE and TRUNCATE on this table
+    (triggers made by migration 0005), so a bug in the app can't rewrite it. Someone holding the
+    database password (it owns the table) could still switch the triggers off; see docs/DECISIONS.md.
     """
 
     __tablename__ = "audit_log"

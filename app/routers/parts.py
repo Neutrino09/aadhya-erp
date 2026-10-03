@@ -98,6 +98,8 @@ async def import_parts(
     created = updated = unchanged = 0
     errors: list[dict] = []
     seen: dict[str, int] = {}
+    new_parts: list[str] = []
+    changed_parts: list[dict] = []
     for row_no, rec in rows:
         try:
             part_no = check_code(text(rec.get("part_no")), "Part No.")
@@ -126,6 +128,7 @@ async def import_parts(
                     raise Invalid(f"New part {part_no} needs {', '.join(missing)}")
                 masters.create_part(db, part_no=part_no, extra=extra, **data)
                 created += 1
+                new_parts.append(part_no)
             else:
                 changes = {k: v for k, v in data.items() if getattr(existing, k) != v}
                 if existing.part_no != part_no:
@@ -134,8 +137,10 @@ async def import_parts(
                 if changes or new_extra != (existing.extra or {}):
                     if extra:
                         changes["extra"] = extra
+                    before = trail.snapshot(existing, PART_FIELDS)
                     masters.update_part(db, existing, changes)
                     updated += 1
+                    changed_parts.append({"part_no": existing.part_no, "changed": trail.changed(before, existing)})
                 else:
                     unchanged += 1
         except AppError as exc:
@@ -146,7 +151,8 @@ async def import_parts(
     else:
         audit.log(db, "part.import", f"Imported Part Master file '{file.filename}': {created} new, {updated} updated, "
                   f"{unchanged} unchanged", details={"file": file.filename, "rows": len(rows), "created": created,
-                                                    "updated": updated, "unchanged": unchanged})
+                                                    "updated": updated, "unchanged": unchanged,
+                                                    "new_parts": new_parts, "changed_parts": changed_parts})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, created=created, updated=updated, unchanged=unchanged

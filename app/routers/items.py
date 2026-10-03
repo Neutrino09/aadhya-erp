@@ -150,7 +150,7 @@ def add_line(item_id: int, body: ItemLineIn, audit: Audit = Depends(auditor), db
     db.add(line)
     db.flush()
     audit.log(db, "item.line_add", f"{item.part.part_no}: added component {part.part_no} · {line.component_name}, "
-              f"qty {trail.qty(line.qty)}, rate {trail.money(line.rate)}", entity_id=item.id,
+              f"qty {trail.qty(line.qty)}, rate {trail.rate(line.rate)}", entity_id=item.id,
               details={"line_id": line.id, "part_no": part.part_no, **trail.snapshot(line, LINE_FIELDS)})
     db.commit()
     return line_out(db.execute(select(ItemLine).where(ItemLine.id == line.id).options(selectinload(ItemLine.part))).scalar_one())
@@ -196,7 +196,7 @@ def set_line_status(
     line = _get_line(db, item_id, line_id)
     old = line.status
     line.status = body.status
-    audit.log(db, "item.line_status", f"Component {line.part.part_no} in item {item_id}: {old} -> {body.status}",
+    audit.log(db, "item.line_status", f"{line.item.part.part_no}: component {line.part.part_no} {old} -> {body.status}",
               entity_id=item_id, details={"line_id": line.id, "part_no": line.part.part_no, "status": [old, body.status]})
     db.commit()
     return line_out(_get_line(db, item_id, line_id))
@@ -206,8 +206,9 @@ def set_line_status(
 def delete_line(item_id: int, line_id: int, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     line = _get_line(db, item_id, line_id)
     details = {"line_id": line.id, "part_no": line.part.part_no, **trail.snapshot(line, LINE_FIELDS)}
+    item_no = line.item.part.part_no
     db.delete(line)
-    audit.log(db, "item.line_delete", f"Removed component {details['part_no']} from item {item_id}", entity_id=item_id,
+    audit.log(db, "item.line_delete", f"{item_no}: removed component {details['part_no']}", entity_id=item_id,
               details=details)
     db.commit()
 
@@ -262,6 +263,8 @@ async def import_lines(
     rows = read_table(file.filename or "", content, columns, "part_no")
 
     created = updated = unchanged = parts_created = skipped = 0
+    new_lines: list[str] = []
+    changed_lines: list[dict] = []
     errors: list[dict] = []
     seen: dict[str, int] = {}
     lines_by_part: dict[int, list[ItemLine]] = {}
@@ -323,6 +326,7 @@ async def import_lines(
                 raise Invalid(f"{part_no} is on more than one line of this item; edit those lines by hand")
             if existing:
                 line = existing[0]
+                before = trail.snapshot(line, LINE_FIELDS)
                 if sr_no:
                     line.sr_no = sr_no
                 if name:
@@ -340,6 +344,7 @@ async def import_lines(
                     line.extra = clean_extra(db, "item_line", extra, line.extra)
                 if db.is_modified(line):
                     updated += 1
+                    changed_lines.append({"part_no": part_no, "changed": trail.changed(before, line)})
                 else:
                     unchanged += 1
             else:
@@ -361,6 +366,7 @@ async def import_lines(
                 lines_by_part[part.id] = [line]
                 next_sr = max(next_sr, line.sr_no) + 1
                 created += 1
+                new_lines.append(part_no)
             db.flush()
         except AppError as exc:
             errors.append({"row": row_no, "message": exc.message})
@@ -371,7 +377,8 @@ async def import_lines(
         audit.log(db, "item.import", f"{item.part.part_no}: imported component list '{file.filename}': {created} new, "
                   f"{updated} updated, {unchanged} unchanged, {parts_created} new parts", entity_id=item.id,
                   details={"file": file.filename, "rows": len(rows), "created": created, "updated": updated,
-                           "unchanged": unchanged, "parts_created": parts_created, "skipped": skipped})
+                           "unchanged": unchanged, "parts_created": parts_created, "skipped": skipped,
+                           "new_lines": new_lines, "changed_lines": changed_lines})
         db.commit()
     return import_result(
         dry_run=dry_run,

@@ -239,7 +239,7 @@ Until the app is online with HTTPS (Phase 1), keep it on the office network: no 
 
 Every change is recorded with who did it, when, and from which address. That covers stock in, count corrections, imports, levels and rates, production, sets, sales, parts, parties, item lists, columns, users, logins and password changes. Edits record the old and the new value.
 
-The owner reads the trail from the user menu → **Audit trail**, filtered by person, area, date or text. Nobody can change or delete it: the database itself refuses. Changes made on the server with `python -m app.create_owner` are recorded as "server".
+The owner reads the trail from the user menu → **Audit trail**, filtered by person, area, date or text. Nobody can change or delete it from the app, and the database itself refuses to, so a bug can't rewrite it either. Someone with the database password (in `.env`) or shell access to the server could still switch that guard off. Keep those private. Changes made on the server (`python -m app.create_owner`, a backup restore, the starter data) are recorded as "server". A restore takes the trail back to the backup's time, and the newer entries are kept in the copy set aside.
 
 ## 8. Adding fields
 

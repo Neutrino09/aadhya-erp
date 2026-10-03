@@ -8,6 +8,7 @@ from ..permissions import MASTER_READ, MASTER_WRITE, PRODUCTION
 from .. import audit as trail
 from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
+from ..services.common import q4
 from ..models import ACTIVE
 from ..schemas import SetCheckIn, SetIn, SetRecordIn, StatusIn
 from ..serializers import production_out, set_out
@@ -97,8 +98,8 @@ def record(set_id: int, body: SetRecordIn, audit: Audit = Depends(auditor), db: 
     doc_date = body.doc_date or today()
     item_set, orders = sets.record(db, set_id=set_id, count=body.count, doc_date=doc_date, note=body.note)
     made = ", ".join(f"{o.number} {trail.qty(o.qty)} × {o.part.part_no}" for o in orders)
-    audit.log(db, "production.set", f"Recorded {trail.qty(body.count)} × {item_set.code} for {doc_date.isoformat()}: {made}",
-              entity_id=item_set.id, details={"set": item_set.code, "count": body.count, "doc_date": doc_date,
+    audit.log(db, "production.set", f"Recorded {trail.qty(body.count)} × {item_set.code} for {trail.day(doc_date)}: {made}",
+              entity_id=item_set.id, details={"set": item_set.code, "count": q4(body.count), "doc_date": doc_date,
                                               "orders": [o.number for o in orders], "note": body.note})
     db.commit()
     return {

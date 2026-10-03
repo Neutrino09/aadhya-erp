@@ -90,6 +90,8 @@ async def import_parties(
     created = updated = unchanged = 0
     errors: list[dict] = []
     seen: dict[str, int] = {}
+    new_parties: list[str] = []
+    changed_parties: list[dict] = []
     for row_no, rec in rows:
         try:
             code = check_code(text(rec.get("party_code")), "Party Code")
@@ -120,13 +122,16 @@ async def import_parties(
                     raise Invalid(f"New party {code} needs {', '.join(missing)}")
                 masters.create_party(db, {**data, "extra": extra})
                 created += 1
+                new_parties.append(code)
             else:
                 changes = {k: v for k, v in data.items() if getattr(existing, k) != v}
                 if changes or extra:
                     if extra:
                         changes["extra"] = extra
+                    before = trail.snapshot(existing, PARTY_FIELDS)
                     masters.update_party(db, existing, changes)
                     updated += 1
+                    changed_parties.append({"party_code": existing.party_code, "changed": trail.changed(before, existing)})
                 else:
                     unchanged += 1
         except AppError as exc:
@@ -137,7 +142,8 @@ async def import_parties(
     else:
         audit.log(db, "party.import", f"Imported Party Master file '{file.filename}': {created} new, {updated} updated, "
                   f"{unchanged} unchanged", details={"file": file.filename, "rows": len(rows), "created": created,
-                                                    "updated": updated, "unchanged": unchanged})
+                                                    "updated": updated, "unchanged": unchanged,
+                                                    "new_parties": new_parties, "changed_parties": changed_parties})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, created=created, updated=updated, unchanged=unchanged

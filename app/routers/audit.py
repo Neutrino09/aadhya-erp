@@ -44,8 +44,10 @@ def list_entries(
     if date_to:
         stmt = stmt.where(AuditEntry.at < datetime.combine(date_to + timedelta(days=1), time.min, IST))
     if q.strip():
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(AuditEntry.summary.ilike(like), AuditEntry.username.ilike(like)))
+        # % and _ typed in the search box are searched for as they are, not as wildcards
+        term = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{term}%"
+        stmt = stmt.where(or_(AuditEntry.summary.ilike(like, escape="\\"), AuditEntry.username.ilike(like, escape="\\")))
     rows = db.execute(stmt.order_by(AuditEntry.id.desc()).limit(limit + 1)).scalars().all()
     more = len(rows) > limit
     return {

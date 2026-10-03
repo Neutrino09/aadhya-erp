@@ -51,6 +51,10 @@ def test_every_route_that_changes_data_records_itself():
 def test_trail_areas_and_formatting():
     assert trail.qty("1234567.5000") == "12,34,567.5" and trail.qty("12") == "12" and trail.qty("0.125") == "0.125"
     assert trail.money("123456.5") == "Rs 1,23,456.50" and trail.money(0) == "Rs 0.00"
+    assert trail.money("12.125") == "Rs 12.13"  # half up, like the rest of the app
+    assert trail.rate("0.0625") == "Rs 0.0625" and trail.rate("1200") == "Rs 1,200" and trail.rate(155.5) == "Rs 155.5"
+    from datetime import date
+    assert trail.day(date(2026, 10, 3)) == "03 Oct 2026"
     assert trail.qty("-48") == "-48"
 
 
@@ -91,7 +95,7 @@ def test_stock_in_with_rate_by_accounts(team):
     _, lines = _first_line(team["owner"])
     team["accounts"].post("/api/inventory/receipt", json={"part_id": lines[0]["part_id"], "qty": 10, "rate": 155.5})
     e = last("stock.in")
-    assert e.username == "accounts" and "Rs 155.50" in e.summary and e.details["rate"] == 155.5
+    assert e.username == "accounts" and "rate Rs 155.5." in e.summary and e.details["rate"] == "155.5"  # exact, no float
 
 
 def test_count_correction_settings_and_import(team):
@@ -281,3 +285,87 @@ def test_owner_reads_and_filters_the_trail(team):
     assert owner.get(f"/api/audit?date_from={today}&date_to={today}&area=stock").json()["entries"]
     assert owner.get("/api/audit?date_from=2001-01-01&date_to=2001-01-02").json()["entries"] == []
     assert owner.get("/api/audit?area=nonsense").status_code == 422
+
+
+# ---------- after the review of task 3 ----------
+
+def test_imports_record_which_rows_changed(team):
+    owner = team["owner"]
+    parts = owner.get("/api/parts").json()
+    target = next(p for p in parts if p["part_no"] == "AP10001")
+    wb = openpyxl.Workbook()
+    wb.active.append(["Part No.", "Part Name", "Category", "Unit"])
+    wb.active.append(["AP10001", "Vertical Support (new)", target["category"], target["unit"]])
+    wb.active.append(["IMP-NEW-1", "Imported Part", "Hardware", "Nos"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = team["accounts"].post("/api/parts/import?dry_run=false", files={"file": ("parts.xlsx", buf.getvalue())})
+    assert r.status_code == 200 and r.json()["error_count"] == 0, r.text
+    e = last("part.import")
+    assert e.username == "accounts" and e.details["new_parts"] == ["IMP-NEW-1"]
+    assert e.details["changed_parts"] == [{"part_no": "AP10001",
+                                           "changed": {"part_name": [target["part_name"], "Vertical Support (new)"]}}]
+
+    wb = openpyxl.Workbook()
+    wb.active.append(["Part No.", "Counted Qty", "Rate"])
+    wb.active.append(["AP10001", 4, 61.25])
+    buf = io.BytesIO()
+    wb.save(buf)
+    team["owner"].post("/api/inventory/import?dry_run=false", files={"file": ("count.xlsx", buf.getvalue())})
+    e = last("stock.import")
+    [change] = e.details["settings_changes"]
+    assert change["part_no"] == "AP10001" and change["changed"]["rate"][1] == "61.25"
+
+
+def test_search_takes_percent_and_underscore_literally(team):
+    owner = team["owner"]
+    owner.post("/api/parts", json={"part_no": "PCT_1", "part_name": "100% cotton", "category": "Hardware", "unit": "Nos"})
+    hits = owner.get("/api/audit?q=100%25").json()["entries"]  # "100%"
+    assert [h["action"] for h in hits] == ["part.create"]
+    assert owner.get("/api/audit?q=PCT_1").json()["entries"]
+    assert owner.get("/api/audit?q=PCTx1").json()["entries"] == []
+
+
+def test_starter_data_is_recorded(client):
+    e = last("system.seed")
+    assert e.username == "server" and e.user_id is None and "T2 starter data" in e.summary
+
+
+def _restore_setup(url):
+    from app import backup
+
+    try:
+        backup._pg_tool("pg_dump"), backup._pg_tool("pg_restore")
+    except SystemExit:
+        pytest.skip("pg_dump / pg_restore are not installed")
+    database.state.engine.dispose()
+
+
+@pytest.mark.skipif(not TEST_DATABASE_URL, reason="pg_dump / pg_restore: PostgreSQL only")
+def test_restoring_a_backup_from_before_the_audit_trail_works_and_is_recorded(client, tmp_path):
+    """Review of task 3, blocker: a backup taken before migration 0005 restored over a 0005 database."""
+    from alembic import command
+
+    from app import backup, migrate
+
+    url = database.state.url
+    _restore_setup(url)
+    cfg = migrate.alembic_config(url)
+    command.downgrade(cfg, "0004")  # the database as the version before this one had it
+    old = backup.backup(tmp_path / "old", keep=0, url=url)
+    command.upgrade(cfg, "head")    # this version, with the audit trail and its guard function
+
+    aside = backup.restore(old, url=url, safety_dir=tmp_path / "backups")  # used to fail at the upgrade step
+    assert aside.is_file()
+    database.configure(url)
+    e = last("system.restore")
+    assert e.username == "server" and old.name in e.summary and str(aside) in e.summary
+    db = database.write_session()
+    try:  # the guard is back and works
+        with pytest.raises(DatabaseError, match="can't be changed or deleted"):
+            db.execute(delete(AuditEntry))
+            db.commit()
+        db.rollback()
+    finally:
+        db.close()
+    migrate.upgrade(url)  # the next start of the app: nothing left to do, no error

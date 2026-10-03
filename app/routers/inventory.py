@@ -83,11 +83,12 @@ def stock_in(
         note=body.note,
     )
     part = stock.get_part(db, body.part_id)
-    rate_text = f", rate {trail.money(body.rate)}" if body.rate is not None else ""
+    rate_text = f", rate {trail.rate(body.rate)}" if body.rate is not None else ""
     ref_text = f", invoice/GRN {body.reference}" if body.reference else ""
     audit.log(db, "stock.in", f"Stock In: +{trail.qty(q4(body.qty))} {part.unit} {part.part_no} · {part.part_name}"
               f"{ref_text}{rate_text}. Now {trail.qty(row.qty_on_hand)} on hand", entity_id=part.id,
-              details={"part_no": part.part_no, "qty": q4(body.qty), "rate": body.rate, "reference": body.reference,
+              details={"part_no": part.part_no, "qty": q4(body.qty),
+                       "rate": None if body.rate is None else q4(body.rate), "reference": body.reference,
                        "doc_date": doc_date, "balance_after": row.qty_on_hand, "note": body.note})
     db.commit()
     return _row(db, body.part_id)
@@ -183,6 +184,7 @@ async def import_stock_count(
     rows = read_table(file.filename or "", content, IMPORT_COLUMNS, "part_no")
     adjusted = unchanged = settings_updated = 0
     counted_changes: list[dict] = []
+    settings_changes: list[dict] = []
     errors: list[dict] = []
     seen: dict[str, int] = {}
     doc_date = today()
@@ -218,9 +220,13 @@ async def import_stock_count(
                 if value is not None and value < 0:
                     raise Invalid(f"{label} for {part_no} can't be negative")
             if any(v is not None for v in (rate, min_level, critical_level)):
+                current = db.get(Inventory, part.id)
+                levels = ("min_level", "critical_level", "rate")
+                before = trail.snapshot(current, levels) if current else {f: "0" for f in levels}
                 row = stock.set_levels(db, part_id=part.id, min_level=min_level, critical_level=critical_level, rate=rate)
                 if db.is_modified(row):  # count real changes only
                     settings_updated += 1
+                    settings_changes.append({"part_no": part.part_no, "changed": trail.changed(before, row)})
             if counted is not None:
                 _, delta = stock.adjust(db, part_id=part.id, counted_qty=q4(counted), reason=reason, doc_date=doc_date)
                 if delta != 0:
@@ -236,7 +242,8 @@ async def import_stock_count(
         audit.log(db, "stock.import", f"Imported stock count '{file.filename}': {adjusted} adjusted, {unchanged} unchanged, "
                   f"{settings_updated} settings updated. Reason: {reason}",
                   details={"file": file.filename, "reason": reason, "rows": len(rows), "adjusted": adjusted,
-                           "unchanged": unchanged, "settings_updated": settings_updated, "changes": counted_changes})
+                           "unchanged": unchanged, "settings_updated": settings_updated, "changes": counted_changes,
+                           "settings_changes": settings_changes})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, adjusted=adjusted, unchanged=unchanged,

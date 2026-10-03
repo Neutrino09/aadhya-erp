@@ -173,6 +173,14 @@ def _replace_pg(url: str, dump: Path) -> None:
             tables = [r[0] for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")]
             for name in tables:  # also removes tables a newer version of the app added
                 conn.execute(sql.SQL("DROP TABLE IF EXISTS {} CASCADE").format(sql.Identifier(name)))
+            # and the app's own functions (e.g. the audit trail's read-only guard): a backup from before they
+            # existed doesn't remove them, and the migration that makes them would then fail at the next start
+            functions = [r[0] for r in conn.execute(
+                "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'public' AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)"
+            )]
+            for signature in functions:  # regprocedure text is already a safely quoted name and argument list
+                conn.execute(sql.SQL("DROP FUNCTION IF EXISTS {} CASCADE").format(sql.SQL(signature)))
     except psycopg.errors.LockNotAvailable:
         raise SystemExit("The database is in use. Stop the app first, then run the restore again.") from None
     args, env = _pg_args(url)
@@ -279,8 +287,32 @@ def restore(backup_file: Path, url: str | None = None, safety_dir: Path | None =
     if not backup_file.is_file():
         raise SystemExit(f"Backup file not found: {backup_file}")
     if is_sqlite(url):
-        return _restore_sqlite(backup_file, url)
-    return _restore_pg(backup_file, url, safety_dir or DATA_DIR / "backups")
+        aside = _restore_sqlite(backup_file, url)
+    else:
+        aside = _restore_pg(backup_file, url, safety_dir or DATA_DIR / "backups")
+    _record_restore(url, backup_file, aside)
+    return aside
+
+
+def _record_restore(url: str, backup_file: Path, aside: Path) -> None:
+    """Bring the restored database up to this version and say in the audit trail that a restore happened:
+    everything after the backup's time is no longer in the trail (it is in the copy kept aside)."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from . import audit, migrate
+
+    migrate.upgrade(url)
+    engine = create_engine(url)
+    try:
+        with Session(engine) as db:
+            audit.write(db, action="system.restore", user_id=None, username=audit.SERVER,
+                        summary=f"On the server: restored the backup '{backup_file.name}'. Data and audit entries "
+                                f"made after that backup are no longer here; they are kept in '{aside}'.",
+                        details={"backup": str(backup_file), "previous_data_kept_in": str(aside)})
+            db.commit()
+    finally:
+        engine.dispose()
 
 
 def main(argv: list[str] | None = None) -> None:

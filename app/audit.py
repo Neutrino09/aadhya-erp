@@ -3,8 +3,9 @@
 Every route that changes data takes `audit: Audit = Depends(auditor)` and calls
 `audit.log(db, "<area>.<action>", "<what happened, in plain words>", ...)` before db.commit(),
 so the record is saved in the same transaction as the change: never one without the other.
-A test fails for any changing route without the auditor. Rows are never changed or deleted
-(the database refuses it; migration 0005).
+A test fails for any changing route without the auditor. The app never changes or deletes rows,
+and the database refuses it too (migration 0005); see docs/DECISIONS.md for what that does and
+doesn't protect against.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from .models import AuditEntry, utcnow
 from .permissions import CurrentUser
+from .services.common import q2, q4
 
 AREAS = {
     "stock": "Stock",
@@ -29,6 +31,7 @@ AREAS = {
     "user": "Users",
     "login": "Logins",
     "settings": "Settings",
+    "system": "System",  # done on the server itself: backup restores, starter data
 }
 
 SERVER = "server"  # the name recorded for changes made on the server itself (python -m app.create_owner)
@@ -56,10 +59,19 @@ def qty(value: Any) -> str:
 
 
 def money(value: Any) -> str:
-    """Rs 1,23,456.50"""
-    d = Decimal(str(value)).quantize(Decimal("0.01"))
-    whole, _, frac = format(d, "f").partition(".")
+    """An amount: Rs 1,23,456.50 (rounded like the rest of the app: half up)."""
+    whole, _, frac = format(q2(value), "f").partition(".")
     return f"Rs {indian(whole)}.{frac}"
+
+
+def rate(value: Any) -> str:
+    """A rate, exactly as stored (up to 4 decimals): Rs 155.5, Rs 0.0625, Rs 1,200."""
+    return f"Rs {qty(q4(value))}"
+
+
+def day(value: date) -> str:
+    """03 Oct 2026"""
+    return value.strftime("%d %b %Y")
 
 
 def indian(whole: str) -> str:

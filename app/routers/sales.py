@@ -49,7 +49,7 @@ def create_sale(body: SaleIn, audit: Audit = Depends(auditor), db: Session = Dep
         note=body.note,
     )
     audit.log(db, "sale.create", f"Sale {sale.number}: {trail.qty(sale.qty)} × {sale.part.part_no} to "
-              f"{sale.party.party_name} at {trail.money(sale.rate)} = {trail.money(sale.amount)}", entity_id=sale.id,
+              f"{sale.party.party_name} at {trail.rate(sale.rate)} = {trail.money(sale.amount)}", entity_id=sale.id,
               details={"number": sale.number, "party_code": sale.party.party_code, "part_no": sale.part.part_no,
                        "qty": sale.qty, "rate": sale.rate, "amount": sale.amount, "doc_date": sale.doc_date,
                        "reference": sale.reference})

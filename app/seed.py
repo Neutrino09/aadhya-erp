@@ -61,6 +61,10 @@ def seed_if_empty() -> str | None:
         if db.execute(select(func.count(Part.id))).scalar():
             return None
         summary = seed_t2(db)
+        from . import audit
+
+        audit.write(db, action="system.seed", user_id=None, username=audit.SERVER,
+                    summary=f"On the server: loaded the T2 starter data ({summary})", details={"loaded": str(summary)})
         db.commit()
         return summary
     except Exception:
