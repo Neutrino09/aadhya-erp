@@ -8,7 +8,8 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 - PostgreSQL version: the Mac runs 18.6, but the docs and Docker set-up say 16. All tests pass on 18. Which version should the online database use? 18 is suggested, so the Mac and the server match. Backups made on the Mac with PostgreSQL 18 may not restore into a 16 server.
 
 ## Needed before Phase 1 can finish
-- Hosting: which provider? Claude Code compares two or three options (cost per month, effort, India region) and Aadish decides. What monthly budget is acceptable?
+- Hosting: Claude Code compared three options on 3 Oct 2026 and recommends DigitalOcean (Bangalore): App Platform plus managed PostgreSQL, about US$25 a month before GST. The alternatives were AWS Lightsail (Mumbai), about US$22 a month but with a server to look after, and one self-managed server, about US$14 but with our own backups. Waiting for Aadish's decision.
+- Is a login lasting 14 days without use (30 days at most) right for the floor phones, or should it be shorter?
 - Web address: own domain name, or the provider's address to start?
 - How many people will log in, roughly, and who is the first floor user and accounts user?
 

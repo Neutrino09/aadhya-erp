@@ -22,3 +22,20 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Priority order: online with logins first, then simple real-time inventory, then sales.
 - Sales scope: GST invoices, customer payments and outstanding balance, dispatch against the FML plan, sales reports and dashboards.
 - Data: start fresh online. Carry over parts, items and sets only; opening stock is entered again.
+
+## 3 Oct 2026 (Phase 1, task 1: logins). Technical choices made by Claude Code; Aadish can change any of them
+- Passwords are hashed with scrypt from Python's standard library (no extra package). At least 10 characters, not the user name, not something like "aaaaaaaaaa".
+- Logins are server-side sessions in an HttpOnly cookie, not tokens kept in the browser's storage. Only a hash of the session token is stored, so a copy of the database can't be used to log in.
+- A login lasts 14 days without use and 30 days at most (SESSION_IDLE_DAYS, SESSION_MAX_DAYS), so floor staff don't log in every shift. Changing or resetting a password, or switching a login off, logs that person out everywhere at once.
+- Wrong passwords, within 15 minutes: 5 for one user name from one address make that address wait for that name; 30 from one address make that address wait; 50 for one name from all addresses together make that name wait. So someone guessing from outside can't lock a person out of their own phone. A password reset clears the count, and `python -m app.create_owner --reset` on the server always gets the owner back in. (Changed after the reviewer showed that a plain per-name lock let anyone lock the owner out.)
+- Online, the app must run behind the HTTPS proxy with FORWARDED_ALLOW_IPS set to the proxy's address, or every login looks like it comes from one address.
+- Security headers on every response: no framing by other sites, no content-type guessing, and HSTS once COOKIE_SECURE=true.
+- The first owner is created from the command line (`python -m app.create_owner`), never with a default password. Everyone else is added by the owner in the app with a temporary password and must choose their own at first login.
+- Users are never deleted, only switched off, so the audit trail always knows who did what. There must always be at least one active owner.
+- The shared APP_USERNAME/APP_PASSWORD login is removed.
+
+## 3 Oct 2026 (Aadish's answers on roles, for Phase 1 task 2)
+- Viewer sees quantities only: no money anywhere (stock value, sales totals, rates), the same as Floor.
+- Owner and Accounts may change master data: Part Master, Item Master Data (component lists and rates per piece) and Sets.
+- Floor may do Stock In against an invoice (without a rate), stock count corrections and the stock-count Excel import. Floor may not set low and critical levels. Floor never sees rates.
+- Accounts may do Stock In against a supplier invoice with its rate. Accounts may not correct stock counts.

@@ -49,6 +49,11 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   `TEST_DATABASE_URL=postgresql+psycopg://amitjain@127.0.0.1:5432/aadhya_test TEST_PG_ADMIN_URL=postgresql+psycopg://amitjain@127.0.0.1:5432/postgres .venv/bin/python -m pytest`
 - On a server that must check passwords (the cloud database, CI) also set `REQUIRE_PASSWORD_AUTH=1`, so the password tests fail there instead of skipping.
 
+## Phase 1 progress
+- Task 1 (3 Oct 2026), user accounts: done, pending the tester's and reviewer's reports. Each person has their own login (migration 0003: users, user_sessions, login_attempts). The owner manages users in the app (user menu → Users). The first owner comes from `python -m app.create_owner`. Every /api/ route needs a login. The roles are stored but not yet enforced, except that only the owner manages users.
+- The Mac app (database aadhya_p0) is on migration 0003 and has no users yet. Create the owner with `.venv/bin/python -m app.create_owner --username amitjain --name "Aadish Jain"`.
+- Next: task 2 (enforce the four roles on every route), then task 3 (audit trail). Hosting is waiting for Aadish's decision.
+
 ## Known limits
-- No separate users or permissions. No undo for a confirmed production run, set or sale (correct with a stock adjustment).
+- Roles not enforced yet (Phase 1 task 2). No undo for a confirmed production run, set or sale (correct with a stock adjustment).
 - Single-level BOM, single-line sales, no purchase orders, vendors or lead times yet.
