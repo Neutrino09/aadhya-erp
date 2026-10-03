@@ -57,6 +57,7 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   - Floor and Viewer get every answer filtered of money, sales and customer fields.
   - The screens show only what each role can use.
 - Next: task 3 (audit trail). Hosting is decided (DigitalOcean); deployment comes after task 3.
+- Must-do before the first Phase 3 (sales/GST) route, from the review of task 2: build the answers for Floor and Viewer without money in the first place, instead of relying only on the key-name filter. Serializers take a money flag, and the dashboard doesn't query sales for those roles. New GST fields (taxable_value, cgst, igst, balance_due) would not be caught by the filter's list.
 - Must-dos when the app goes online (from the reviews of task 1):
   - Set COOKIE_SECURE=true.
   - Set FORWARDED_ALLOW_IPS to the proxy's address, or "*" when only the platform's load balancer can reach the app.

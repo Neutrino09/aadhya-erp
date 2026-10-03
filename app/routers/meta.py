@@ -27,7 +27,7 @@ def health():
 
 
 @router.get("/meta", dependencies=[Depends(ANYONE)])
-def meta(db: Session = Depends(get_db)):
+def meta(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     used_categories = [c for (c,) in db.execute(select(Part.category).distinct()) if c]
     used_units = [u for (u,) in db.execute(select(Part.unit).distinct()) if u]
     categories = list(dict.fromkeys(DEFAULT_CATEGORIES + sorted(used_categories)))
@@ -38,7 +38,7 @@ def meta(db: Session = Depends(get_db)):
         "units": units,
         "categories": categories,
         "party_types": PARTY_TYPES,
-        "txn_types": TXN_LABELS,
+        "txn_types": TXN_LABELS if sees_money(user) else {**TXN_LABELS, "SALE": "Dispatch"},
         "entities": ENTITIES,
     }
 

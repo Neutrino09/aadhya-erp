@@ -103,7 +103,8 @@ async def guard(request: Request, call_next):
         if response.headers.get("content-type", "").startswith("application/json"):
             response = await _without_money(response)
         elif response.status_code < 400 and path not in SAFE_DOWNLOADS and response.status_code != 204:
-            # fail closed: a new download (Excel, CSV, PDF) is not for Floor or Viewer until it is checked
+            # fail closed: a new download (Excel, CSV, PDF) is not for Floor or Viewer until it is checked.
+            # This runs after the route, so a route that CHANGES data must answer in JSON (see permissions.py).
             return _with_headers(JSONResponse({"detail": NOT_ALLOWED}, 403))
     response.headers["Cache-Control"] = "no-store" if is_api else "no-cache"
     _security_headers(response)

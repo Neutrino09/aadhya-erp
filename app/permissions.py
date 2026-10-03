@@ -58,7 +58,8 @@ require_owner.roles = frozenset({OWNER})  # read by the test that checks every r
 #   Viewer    dashboard and stock, read-only, quantities only
 #
 # Every /api/ route names who may use it with one of the allow() lists below; a test fails for any route
-# that doesn't. Floor and Viewer never receive money or customer fields: main.py filters every JSON
+# that doesn't. A route that changes data answers in JSON: for Floor and Viewer any other answer is
+# refused after the route has run (main.py), which would hide a change that did happen. Floor and Viewer never receive money or customer fields: main.py filters every JSON
 # answer for them through hide_money_and_customers().
 
 MONEY_ROLES = frozenset({OWNER, ACCOUNTS})

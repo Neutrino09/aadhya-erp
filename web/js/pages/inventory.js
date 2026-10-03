@@ -140,6 +140,7 @@ async function openLevels(row) {
     dlg.setBusy(true);
     try {
       // an empty rate box leaves the rate as it is (it doesn't set it to 0)
+      if (levelsLocked && v.rate === null) { dlg.close(); return; }  // nothing to change
       const body = levelsLocked
         ? { rate: v.rate }
         : { min_level: v.min_level ?? 0, critical_level: v.critical_level ?? 0, rate: v.rate };
