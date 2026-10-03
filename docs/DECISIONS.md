@@ -43,3 +43,10 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Owner and Accounts may change master data: Part Master, Item Master Data (component lists and rates per piece) and Sets.
 - Floor may do Stock In against an invoice (without a rate), stock count corrections and the stock-count Excel import. Floor may not set low and critical levels. Floor never sees rates.
 - Accounts may do Stock In against a supplier invoice with its rate. Accounts may not correct stock counts.
+
+## 3 Oct 2026 (hosting, decided by Aadish)
+- Hosting: DigitalOcean, Bangalore (BLR1). The app runs on App Platform (Docker image, 1 GB) and the data in a managed PostgreSQL database (1 GB), about US$25 a month before GST. Daily database backups are kept 7 days, with restore to any point in time.
+- Web address: a subdomain of Aadish's own domain aadhyashaktitechnocraft.com (registered at GoDaddy). Proposed: erp.aadhyashaktitechnocraft.com.
+- DNS stays at GoDaddy. The only change there is one CNAME record for the subdomain. The domain's email runs on Google Workspace (MX, SPF and DKIM records), and those records must not be touched. Moving the nameservers to DigitalOcean is not needed.
+- HTTPS certificate: issued and renewed by App Platform for free.
+- FORWARDED_ALLOW_IPS="*" on App Platform: its load balancer has no fixed address, and the app can't be reached except through it.
