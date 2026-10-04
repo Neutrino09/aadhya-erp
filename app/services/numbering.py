@@ -17,7 +17,11 @@ SALE = "SAL"
 
 
 def next_number(db: Session, name: str) -> int:
-    counter = db.execute(select(DocCounter).where(DocCounter.name == name).with_for_update()).scalar_one_or_none()
+    counter = db.execute(
+        select(DocCounter).where(DocCounter.name == name).with_for_update()
+        # read the locked row afresh: a counter already loaded in this session may be out of date
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if counter is None:  # made by migration 0006; missing means the database wasn't upgraded
         raise RuntimeError(f"No number counter '{name}': run the database upgrade (the app does this on start)")
     counter.last_value += 1

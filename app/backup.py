@@ -317,7 +317,8 @@ def _record_restore(url: str, backup_file: Path, aside: Path) -> None:
         with Session(engine) as db:
             audit.write(db, action="system.restore", user_id=None, username=audit.SERVER,
                         summary=f"On the server: restored the backup '{backup_file.name}'. Data and audit entries "
-                                f"made after that backup are no longer here; they are kept in '{aside}'.",
+                                f"made after that backup are no longer here; they are kept in '{aside}'. "
+                                "Production and sale numbers used after that backup will be given out again.",
                         details={"backup": str(backup_file), "previous_data_kept_in": str(aside)})
             db.commit()
     finally:
@@ -340,6 +341,7 @@ def main(argv: list[str] | None = None) -> None:
                 return
         aside = restore(args.restore, safety_dir=args.dir)
         print(f"Restored {args.restore.name}. The previous data is kept in {aside}. Start the app again.")
+        print("Note: production and sale numbers used after that backup will be given out again to new documents.")
         return
 
     target = backup(args.dir, args.keep)
