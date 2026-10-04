@@ -206,6 +206,8 @@ class ProductionOrder(Base):
     __tablename__ = "production_orders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # The document number (PRD-000001). From doc_counters, in the same transaction: no gaps (migration 0006).
+    doc_no: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     doc_date: Mapped[date] = mapped_column(Date, nullable=False)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), nullable=False, index=True)
     part_id: Mapped[int] = mapped_column(ForeignKey("parts.id"), nullable=False)
@@ -226,7 +228,7 @@ class ProductionOrder(Base):
 
     @property
     def number(self) -> str:
-        return f"PRD-{self.id:06d}"
+        return f"PRD-{self.doc_no:06d}"
 
 
 class ProductionLine(Base):
@@ -251,6 +253,8 @@ class Sale(Base):
     __tablename__ = "sales"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # The document number (SAL-000001). From doc_counters, in the same transaction: no gaps (migration 0006).
+    doc_no: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     doc_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), nullable=False, index=True)
     part_id: Mapped[int] = mapped_column(ForeignKey("parts.id"), nullable=False, index=True)
@@ -267,7 +271,7 @@ class Sale(Base):
 
     @property
     def number(self) -> str:
-        return f"SAL-{self.id:06d}"
+        return f"SAL-{self.doc_no:06d}"
 
 
 class CustomField(Base):
@@ -378,3 +382,13 @@ class AuditEntry(Base):
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+class DocCounter(Base):
+    """The last number used for each kind of document (PRD, SAL). Read with a row lock and raised in the
+    same transaction as the document, so a failed save gives the number back: numbers have no gaps."""
+
+    __tablename__ = "doc_counters"
+
+    name: Mapped[str] = mapped_column(String(20), primary_key=True)
+    last_value: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..models import ACTIVE, Inventory, Item, ItemLine, ProductionLine, ProductionOrder
 from .common import Invalid, NotFound, dec, f4, q4
 from .inventory import Movement, check_stock, post_movements
+from . import numbering
 
 
 def get_item(db: Session, item_id: int) -> Item:
@@ -129,6 +130,7 @@ def write_order(
 ) -> ProductionOrder:
     """Create the production document and post its stock movements (stock was checked by the caller)."""
     order = ProductionOrder(
+        doc_no=numbering.next_number(db, numbering.PRODUCTION),
         doc_date=doc_date, item_id=item.id, part_id=item.part_id, qty=qty, note=note or "",
         set_id=set_id, set_count=set_count,
     )

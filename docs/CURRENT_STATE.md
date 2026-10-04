@@ -56,12 +56,12 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   - Every /api/ route names who may use it (app/permissions.py). tests/test_roles.py holds the full who-may-do-what table and checks it against the code and over HTTP.
   - Floor and Viewer get every answer filtered of money, sales and customer fields.
   - The screens show only what each role can use.
-- Task 3 (3-4 Oct 2026), audit trail: done. Two reviewer passes left no blockers. The tester's tests found the SQLite date-filter bug at Indian midnight (fixed) and the older number-gap issue (below). Tests: 235 pass on PostgreSQL (2 known-gap cases marked xfail) and 224 on SQLite; the browser check passes 27 of 27.
+- Task 3 (3-4 Oct 2026), audit trail: done. Two reviewer passes left no blockers. The tester's tests found the SQLite date-filter bug at Indian midnight (fixed) and the older number-gap issue (below). Tests: 235 pass on PostgreSQL and 224 on SQLite; the browser check passes 27 of 27.
   - Migration 0005 adds audit_log, written in the same transaction as each change. Database triggers refuse UPDATE, DELETE and TRUNCATE on it.
   - Every route that changes data records itself, and a test enforces that.
   - The owner reads it on the Audit trail page.
 - Next: deployment to DigitalOcean (waiting on Aadish's account, code location and GoDaddy access).
-- Must-do soon (found by the tester in task 3, older than the audit trail): document numbers can have gaps. PRD-/SAL- numbers are PostgreSQL row ids, and a failed save after the INSERT (a database error, a crash, now also a failed audit note) uses up a number for good. CLAUDE.md says no gaps, and GST invoices (Phase 3) need consecutive numbers by law. Fix: a doc_counters table read with SELECT ... FOR UPDATE in the same transaction, with the number stored on each document (new migration). tests/test_audit.py::test_a_failure_after_the_number_is_taken_leaves_no_gap is marked xfail(strict) on PostgreSQL until then.
+- Gap-free document numbers (4 Oct 2026): built, waiting for the tester's and reviewer's reports. Migration 0006 adds doc_counters and doc_no on production orders and sales. Numbers are taken in the same transaction, after the stock check, so a failed save gives its number back. Existing documents keep their numbers.
 - Must-do before the first Phase 3 (sales/GST) route, from the review of task 2: build the answers for Floor and Viewer without money in the first place, instead of relying only on the key-name filter. Serializers take a money flag, and the dashboard doesn't query sales for those roles. New GST fields (taxable_value, cgst, igst, balance_due) would not be caught by the filter's list.
 - Must-dos when the app goes online (from the reviews of task 1):
   - Set COOKIE_SECURE=true.

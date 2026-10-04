@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ..models import ACTIVE, Part, Party, Sale
 from .common import Invalid, NotFound, q2, q4
 from .inventory import Movement, check_stock, post_movements
+from . import numbering
 
 
 def post_sale(
@@ -44,6 +45,7 @@ def post_sale(
     check_stock(db, movements)  # refuse before a sale number is used
 
     sale = Sale(
+        doc_no=numbering.next_number(db, numbering.SALE),
         doc_date=doc_date,
         party_id=party.id,
         part_id=part.id,

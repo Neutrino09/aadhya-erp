@@ -62,3 +62,8 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Each entry stores the user, plus their name and role at that moment, the area, a plain-words summary, details (old and new values for edits), the time and the network address. Passwords are never recorded.
 - Trial runs of imports (Check) and refused actions (Insufficient Stock, no permission) record nothing, because nothing changed.
 - Only the owner can read it.
+
+## 4 Oct 2026 (gap-free document numbers; technical choice by Claude Code)
+- PRD- and SAL- numbers come from a counter table (doc_counters), read with a row lock and raised in the same transaction as the document, after the stock check. A failed save gives its number back, so numbers have no gaps (CLAUDE.md; GST invoices in Phase 3 need consecutive numbers too). They used to be the database row ids, which PostgreSQL never gives back.
+- Documents made before this keep the number they already showed. A gap that already exists stays as it is.
+- Saves of the same kind of document now wait for each other for a moment (the counter's row lock). At Aadhya's volume this is not noticeable.

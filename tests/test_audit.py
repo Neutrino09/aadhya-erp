@@ -469,12 +469,6 @@ def test_a_change_that_fails_after_the_audit_note_leaves_nothing(team, monkeypat
     once(c, "POST", url, json=body)  # the same change now works and records itself once
 
 
-@pytest.mark.xfail(
-    bool(TEST_DATABASE_URL), strict=True,
-    reason="Known gap, older than the audit trail: PRD/SAL numbers are PostgreSQL row ids, and a sequence never "
-           "gives a number back on rollback. Fix: a gap-free counter taken in the same transaction (see "
-           "docs/CURRENT_STATE.md). strict: this test turns red the moment the fix lands, so the mark gets removed.",
-)
 @pytest.mark.parametrize("what", ["set", "sale"])
 def test_a_failure_after_the_number_is_taken_leaves_no_gap(team, monkeypatch, what):
     """CLAUDE.md: document numbers have no gaps. Numbers are the row id (PRD-{id}, SAL-{id}); on PostgreSQL a
