@@ -19,6 +19,11 @@ router = APIRouter(prefix="/api/audit", tags=["Audit trail"])
 IST = timezone(timedelta(hours=5, minutes=30))  # the dates people pick are Indian dates
 
 
+def _utc_start(day: date) -> datetime:
+    """Midnight of an Indian date, in UTC: times are stored in UTC, and SQLite compares them as plain text."""
+    return datetime.combine(day, time.min, IST).astimezone(timezone.utc)
+
+
 @router.get("", dependencies=[Depends(AUDIT)])
 def list_entries(
     limit: int = Query(100, ge=1, le=500),
@@ -40,9 +45,9 @@ def list_entries(
             raise Invalid("Unknown area")
         stmt = stmt.where(AuditEntry.area == area)
     if date_from:
-        stmt = stmt.where(AuditEntry.at >= datetime.combine(date_from, time.min, IST))
+        stmt = stmt.where(AuditEntry.at >= _utc_start(date_from))
     if date_to:
-        stmt = stmt.where(AuditEntry.at < datetime.combine(date_to + timedelta(days=1), time.min, IST))
+        stmt = stmt.where(AuditEntry.at < _utc_start(date_to + timedelta(days=1)))
     if q.strip():
         # % and _ typed in the search box are searched for as they are, not as wildcards
         term = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

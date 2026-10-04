@@ -568,6 +568,41 @@ async def main():
             await pg.keyboard.press("Escape")
             ok(f"Audit trail: owner sees the set recording and logins; filtered to Ravi shows only his {len(whos)} entries")
 
+            # ---- Audit trail: search, area, dates and "Show older" (110 entries, pages of 100)
+            part_id = get("/api/parts")[0]["id"]
+            for i in range(110):
+                post("/api/inventory/receipt", {"part_id": part_id, "qty": 1, "reference": f"UIOLD-{i:03d}"})
+            await pg.get_by_label("Person").select_option(label="Everyone")
+            rows = pg.locator("table.data tbody tr td:nth-child(2) .cell-main")
+            more_btn = pg.locator("button:has-text('Show older')")
+            pill = pg.locator("#view .count-pill:visible")
+
+            async def pill_is(text):
+                for _ in range(100):
+                    if (await pill.inner_text()).strip() == text:
+                        return
+                    await asyncio.sleep(0.1)
+                raise AssertionError(f"count shows {await pill.inner_text()!r}, expected {text!r}")
+            async with pg.expect_response(lambda r: "/api/audit" in r.url and "q=UIOLD-" in r.url):
+                await pg.get_by_placeholder("Search what happened or who…").fill("UIOLD-")
+            await pill_is("100+ entries")
+            assert await rows.count() == 100 and await more_btn.is_visible()
+            async with pg.expect_response(lambda r: "before_id=" in r.url and "q=UIOLD-" in r.url):
+                await more_btn.click()
+            await pill_is("110 entries")
+            assert await rows.count() == 110 and not await more_btn.is_visible()
+            assert await pg.locator("td", has_text="UIOLD-000").count() == 1  # the oldest arrived
+            await pg.get_by_label("Area").select_option(label="Logins")
+            await pg.locator("text=Nothing recorded for this choice").wait_for()
+            await pg.get_by_label("Area").select_option(label="Stock")
+            await pill_is("100+ entries")
+            await pg.get_by_label("From date").fill("2001-01-01")
+            await pg.get_by_label("To date").fill("2001-01-02")
+            await pg.locator("text=Nothing recorded for this choice").wait_for()
+            await pg.get_by_label("To date").fill("")
+            await pill_is("100+ entries")
+            ok(f"Audit trail: search, area and date filters work; 'Show older' loads the rest ({await pill.inner_text()})")
+
             # 409s are the expected refusals above (duplicate Part No., sale beyond stock);
             # 401s are the login screen asking who you are (before logging in, the wrong password)
             unexpected = [e for e in errors if "status of 409" not in e and "status of 401" not in e]
