@@ -69,3 +69,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Saves of the same kind of document now wait for each other for a moment (the counter's row lock). At Aadhya's volume this is not noticeable.
 - Never step the database back below migration 0006 once new production or sales have been saved. The downgrade drops doc_no, and the numbers would fall back to row ids that may differ from the numbers already printed on stock movements and in the audit trail. (Reviewer. Migration 0006 already ran on the Mac, so its file is not edited.)
 - Restoring a backup brings back that backup's counters: numbers used after the backup are given out again. The restore says so. With GST invoices (Phase 3) that needs a rule from the accountant, such as cancelling and re-entering those invoices.
+
+## 5 Oct 2026 (code location, decided by Aadish)
+- The code is in a private GitHub repository, https://github.com/Neutrino09/aadhya-erp (branch main). DigitalOcean App Platform will deploy from it. Checked after the first push: it is private, and no .env, data, backups or virtualenv were uploaded.
+- The project folder on the Mac is now /Users/amitjain/Downloads/cc (renamed from "aadhya-erp 3").
