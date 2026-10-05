@@ -62,7 +62,7 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   - The owner reads it on the Audit trail page.
 - Two database logins (5 Oct 2026): done. Reviewer: one blocker (owner login in the running app), fixed; the app now refuses to start online with it. Tester: no app bugs; tests cover both layouts (the owner owns the database, and DigitalOcean's admin-owned one). Tests: 303 pass on PostgreSQL and 244 on SQLite (one unexplained one-off SQLite failure seen by the tester, not reproduced in 4 reruns); the browser check passes 27 of 27. Setup steps: docs/DEPLOY_DIGITALOCEAN.md.
 - Online since 5 Oct 2026 (DigitalOcean, Bangalore; docs/DEPLOY_DIGITALOCEAN.md, spec in deploy/digitalocean-app-spec.yaml):
-  - App https://aadhya-app-grt2y.ondigitalocean.app, own address erp.aadhyashaktitechnocraft.com (CNAME `erp` at GoDaddy added 5-6 Oct 2026; HTTPS certificate: waiting for DigitalOcean).
+  - App https://aadhya-app-grt2y.ondigitalocean.app, own address erp.aadhyashaktitechnocraft.com (CNAME `erp` at GoDaddy added 5-6 Oct 2026; HTTPS certificate issued 6 Oct 2026 by Google Trust Services via DigitalOcean, renewed by DigitalOcean).
   - Database aadhya-db, PostgreSQL 18.6, database `aadhya`, logins aadhya_owner (upgrade step only) and aadhya_app (web service). doadmin grants and checks run and passed.
   - Checked from outside: HTTPS with HSTS, http redirects to https, /api/health ok, /api/ without a login refused (401).
   - A failed upgrade step stopped the deploy (seen on the first deploy, when the app was missing from Trusted sources).
