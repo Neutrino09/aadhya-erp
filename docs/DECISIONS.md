@@ -86,3 +86,8 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 ## 5 Oct 2026 (PostgreSQL version online, decided by Aadish)
 - The DigitalOcean database runs PostgreSQL 18, the same as the Mac (Postgres.app 18.6). DigitalOcean offers 14 to 18. With both on 18, a backup made on the Mac restores online and back; a backup from 18 may not restore into 16. All tests already pass on 18.
 - docker-compose.yml still uses postgres:16-alpine. It is not used for the Mac or online, and switching it would make an existing Docker database volume unreadable, so it stays until someone uses Docker again.
+
+## 6 Oct 2026 (answers from Aadish)
+- Database passwords stay as they are for now, even though they were typed in the chat; Aadish will clear the chat log himself. deploy/fill-app-spec.sh is there for when they are changed.
+- In the vendor sheet, "1.0" as the delivery time for Plates 01 to 03 (AM10304, AM10001, AM10002) means 1 day.
+

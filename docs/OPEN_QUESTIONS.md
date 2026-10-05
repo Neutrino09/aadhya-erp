@@ -31,3 +31,12 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 - Outside-vendor parts list (vendor, city, lead time, unit and pack, minimum order, order frequency, current stock) and the monthly volume.
 - The five questions in the plan doc "Aadhya Stores: plan for T2, T3 and Urbania": same-day logging, current counts, material taken without a production entry, the 10 most critical parts, who enters on which device.
 - Real part numbers for the 11 TMP- parts (not urgent).
+
+## Vendor and delivery-time sheet (6 Oct 2026, "T2 hatrck Child Part ,BOM+.xlsx", dated 27 Sep 2026)
+All 47 parts match the app's T2 parts. Codes: ACE (local), IN (Indore, local), OV-MP (outside, Madhya Pradesh), OV (outside), OV-BLR (1 part). Nothing is built from it yet; how to store it is still to be decided with Aadish (options A, B, C in the chat of 6 Oct 2026: own columns, proper Source and Delivery-days fields with suggested low and critical levels, or a full vendor list later).
+- "15-20" without a unit (air vent AP10002, lens cover AP10003): days? Ranges to be stored as the longer end?
+- ACE and IN parts have no delivery time: about 1 day, or ask each?
+- OV-BLR: Bangalore? Does WF10002 (AC duct cover fabric, "-" in the sheet) come from the same place as WF10001?
+- "Plan Qty 750" in the header: 750 hatracks a month?
+- Should Floor see a part's source and delivery time? (Not money.)
+
