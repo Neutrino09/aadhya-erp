@@ -66,6 +66,9 @@ class Settings:
         # (start.bat / start.sh / python -m app.setup_db create the database and write this line to .env).
         # Empty = not set up yet; the app then refuses to start instead of quietly using another database.
         self.database_url: str = normalise_database_url(os.getenv("DATABASE_URL", ""))
+        # Online only: the owner login, for upgrading the database and restoring backups (app/db_roles.py).
+        # Empty (the Mac): DATABASE_URL does everything, as before.
+        self.migration_database_url: str = normalise_database_url(os.getenv("MIGRATION_DATABASE_URL", ""))
         # Load the T2 hatrack starter data the first time the database is empty.
         self.auto_seed: bool = _bool("AUTO_SEED", True)
         self.company_name: str = os.getenv("COMPANY_NAME") or "Aadhya"

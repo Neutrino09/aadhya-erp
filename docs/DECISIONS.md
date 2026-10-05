@@ -56,7 +56,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 ## 3 Oct 2026 (Phase 1, task 3: audit trail; technical choices by Claude Code)
 - One audit_log table, written in the same database transaction as the change it describes, so there is never a change without its record or a record without its change.
 - PostgreSQL triggers refuse UPDATE, DELETE and TRUNCATE on it, so the app (or a bug in it) can't change or delete it. It is kept forever.
-- What that does not stop: anyone with the database password, which the app itself uses and which owns the table, or with shell access to the server, can switch the triggers off. A stronger setup would use a separate database user for migrations and give the app's user only INSERT and SELECT on audit_log, plus regular off-machine copies. Planned with the DigitalOcean deployment. (Reviewer, task 3.)
+- What that does not stop: anyone with the database password, which the app itself uses and which owns the table, or with shell access to the server, can switch the triggers off. Done on 5 Oct 2026 for online use: see the entry below.
 - A backup restore and loading the starter data are recorded as "server" entries. A restore takes the trail back to the backup's time; newer entries stay in the copy the restore sets aside.
 - Imports record which rows changed, with old and new values, not just counts.
 - Each entry stores the user, plus their name and role at that moment, the area, a plain-words summary, details (old and new values for edits), the time and the network address. Passwords are never recorded.
@@ -73,3 +73,11 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 ## 5 Oct 2026 (code location, decided by Aadish)
 - The code is in a private GitHub repository, https://github.com/Neutrino09/aadhya-erp (branch main). DigitalOcean App Platform will deploy from it. Checked after the first push: it is private, and no .env, data, backups or virtualenv were uploaded.
 - The project folder on the Mac is now /Users/amitjain/Downloads/cc (renamed from "aadhya-erp 3").
+
+## 5 Oct 2026 (two database logins online; technical choice by Claude Code)
+- Online there are two logins.
+  - The owner login (MIGRATION_DATABASE_URL) owns the tables. It is used only by the upgrade step `python -m app.prepare_db`, which runs before each deploy, and by backup restores.
+  - The app login (DATABASE_URL) owns nothing. It can read and change the business data, but on audit_log it can only add and read, and alembic_version is read-only to it.
+  - The running app is given only the app login. So not even someone who took over the app could change or delete the audit trail, switch its guard off or change tables. Tests prove the database refuses each of those.
+- The rights are set again after every upgrade and restore. A restore loads tables without their permissions, so they can't go missing.
+- On the Mac, one login still does everything (MIGRATION_DATABASE_URL empty).

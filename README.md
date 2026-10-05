@@ -214,6 +214,7 @@ is and set `DATABASE_URL` in the other computer's `.env` to point at it.
 | `COMPANY_NAME` | Name in the top bar |
 | `DATABASE_URL` | The PostgreSQL connection. Written by the first start; normally leave it alone |
 | `AUTO_SEED` | Load the T2 starter data when the database is empty (`true`/`false`) |
+| `MIGRATION_DATABASE_URL` | Online only: the owner login, for upgrades and restores. The app's own login (`DATABASE_URL`) can then only add to the audit trail. Upgrade step: `python -m app.prepare_db`. Empty on the Mac |
 | `SESSION_IDLE_DAYS`, `SESSION_MAX_DAYS` | A login lasts 14 days without use and 30 days at most, then the person logs in again |
 | `COOKIE_SECURE` | `true` once the app is online behind HTTPS; `false` on the Mac |
 | `PG_BIN_DIR` | Only if backups can't find `pg_dump`: the `bin` folder of your PostgreSQL install |
@@ -239,7 +240,7 @@ Until the app is online with HTTPS (Phase 1), keep it on the office network: no 
 
 Every change is recorded with who did it, when, and from which address. That covers stock in, count corrections, imports, levels and rates, production, sets, sales, parts, parties, item lists, columns, users, logins and password changes. Edits record the old and the new value.
 
-The owner reads the trail from the user menu → **Audit trail**, filtered by person, area, date or text. Nobody can change or delete it from the app, and the database itself refuses to, so a bug can't rewrite it either. Someone with the database password (in `.env`) or shell access to the server could still switch that guard off. Keep those private. Changes made on the server (`python -m app.create_owner`, a backup restore, the starter data) are recorded as "server". A restore takes the trail back to the backup's time, and the newer entries are kept in the copy set aside.
+The owner reads the trail from the user menu → **Audit trail**, filtered by person, area, date or text. Nobody can change or delete it from the app, and the database itself refuses to, so a bug can't rewrite it either. Online, the app uses its own database login that can only add to the trail: even someone who took over the running app couldn't change it. Only the owner login (used for upgrades and restores, kept out of the running app) or shell access to the database server could. On the Mac, one login does everything, so keep `.env` private. Changes made on the server (`python -m app.create_owner`, a backup restore, the starter data) are recorded as "server". A restore takes the trail back to the backup's time, and the newer entries are kept in the copy set aside.
 
 ## 8. Adding fields
 

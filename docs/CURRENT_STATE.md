@@ -60,6 +60,7 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
   - Migration 0005 adds audit_log, written in the same transaction as each change. Database triggers refuse UPDATE, DELETE and TRUNCATE on it.
   - Every route that changes data records itself, and a test enforces that.
   - The owner reads it on the Audit trail page.
+- Two database logins (5 Oct 2026): built, waiting for the tester's and reviewer's reports. See app/db_roles.py and DECISIONS. Tests: 267 pass on PostgreSQL and 244 on SQLite; the browser check passes 27 of 27.
 - Next: deployment to DigitalOcean (waiting on Aadish's account, code location and GoDaddy access).
 - Gap-free document numbers (4 Oct 2026): done. Reviewer: no blockers. Tester: no bugs in the numbering; about 20 new tests, including parallel saves on PostgreSQL. Tests: 260 pass on PostgreSQL and 244 on SQLite; one documented limitation (never step back below migration 0006) is marked xfail. Migration 0006 adds doc_counters and doc_no on production orders and sales. Numbers are taken in the same transaction, after the stock check, so a failed save gives its number back. Existing documents keep their numbers.
 - Must-do before the first Phase 3 (sales/GST) route, from the review of task 2: build the answers for Floor and Viewer without money in the first place, instead of relying only on the key-name filter. Serializers take a money flag, and the dashboard doesn't query sales for those roles. New GST fields (taxable_value, cgst, igst, balance_due) would not be caught by the filter's list.

@@ -279,12 +279,14 @@ def backup(out_dir: Path, keep: int = 30, url: str | None = None) -> Path:
 
 
 def restore(backup_file: Path, url: str | None = None, safety_dir: Path | None = None) -> Path:
+    # A restore drops and re-creates the tables: that needs the owner login when there are two
+    # (app/db_roles.py). With one login (the Mac), DATABASE_URL is the owner.
     """Replace the current data with a backup. Returns where the previous data was kept.
 
     The app must be stopped. PostgreSQL: the previous data is saved as a backup file first, and put back
     automatically if loading the backup fails. SQLite: the old files are moved aside.
     """
-    url = url or settings.require_database_url()
+    url = url or settings.migration_database_url or settings.require_database_url()
     backup_file = backup_file.expanduser().resolve()
     if not backup_file.is_file():
         raise SystemExit(f"Backup file not found: {backup_file}")
@@ -309,9 +311,12 @@ def _record_restore(url: str, backup_file: Path, aside: Path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
-    from . import audit, migrate
+    from . import audit, db_roles, migrate
 
     migrate.upgrade(url)
+    app_url = settings.database_url
+    if db_roles.separate_logins(url, app_url):  # a restore loads the tables without their permissions
+        db_roles.grant_app_login(url, db_roles.username(app_url))
     engine = create_engine(url)
     try:
         with Session(engine) as db:

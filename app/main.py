@@ -14,10 +14,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from . import __version__, auth, database, migrate, seed
+from . import __version__, auth, database, db_roles, migrate, seed
 from .config import WEB_DIR, settings
 from .models import OWNER
 from .permissions import NOT_ALLOWED, SAFE_DOWNLOADS, CurrentUser, hide_money_and_customers, sees_money
@@ -35,9 +35,19 @@ async def lifespan(_app: FastAPI):
     if database.state.engine is None:
         database.configure(settings.require_database_url())
     try:
-        migrate.upgrade(database.state.url)
+        if settings.migration_database_url:  # the owner login is here: upgrade with it, then set the app's rights
+            db_roles.prepare(settings.migration_database_url, database.state.url)
+        else:  # one login (the Mac), or online where a separate step already upgraded (app/db_roles.py)
+            migrate.upgrade(database.state.url)
     except OperationalError as exc:  # server off, wrong password, missing database: say so in plain words
         raise database.DatabaseUnavailable(database.explain(database.state.url, exc)) from None
+    except ProgrammingError as exc:
+        if "permission denied" in str(exc).lower() or "must be owner" in str(exc).lower():
+            raise database.DatabaseUnavailable(
+                "The database needs an upgrade, and the app's own login isn't allowed to do it. "
+                "Run the upgrade step with the owner login first: python -m app.prepare_db"
+            ) from None
+        raise
     if not settings.cookie_secure:
         log.warning("COOKIE_SECURE is false: fine on the Mac, but set COOKIE_SECURE=true once the app is online with HTTPS.")
     if settings.auto_seed:
