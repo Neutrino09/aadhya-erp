@@ -4,8 +4,9 @@ It starts the app on a spare port, creates an owner login, then clicks through: 
 screen (wrong password, then right), Part Create (with
 validation and a duplicate), Party Create, stock-count import, Stock In,
 production (allowed and blocked), sales (blocked and saved), the Home
-dashboard, delete rules, a custom column, Excel export, and Users (the owner adds a floor
-user, who logs in with the temporary password and must choose their own).
+dashboard, delete rules, a custom column, Excel export, suggested stock levels (delivery days,
+sets a month, apply), and Users (the owner adds a floor user, who logs in with the temporary
+password and must choose their own).
 
     pip install playwright && playwright install chromium
     python tests/ui_check.py
@@ -453,6 +454,62 @@ async def main():
             await pg.keyboard.press("Escape")
             ok("Sets: a new set is created and deleted; the recorded T2-SET can't be deleted")
 
+            # ---- Suggested levels: delivery days on a part, sets a month on T2-SET, the owner applies the suggestion
+            await goto("parts")
+            search = pg.get_by_placeholder("Search part no., name, description…")
+            await search.fill("AL10001")
+            await pg.wait_for_timeout(500)
+            await pg.locator("tr", has_text="AL10001").get_by_title("Edit", exact=True).click()
+            await dialog_ready()
+            await dlg.get_by_label("Comes from").select_option("Outside")
+            await dlg.get_by_label("Delivery days").fill("1.5")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await dlg.locator(".field-error:visible", has_text="whole days").wait_for()
+            await dlg.get_by_label("Delivery days").fill("30")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("Part AL10001 saved")
+            row = pg.locator("table.data tbody tr", has_text="AL10001")
+            await row.locator("td", has_text="Outside").wait_for()
+            await search.fill("")
+            await pg.get_by_label("Comes from").select_option("Outside")
+            await pg.wait_for_timeout(300)
+            assert await pg.locator("table.data tbody tr").count() == 1
+            await pg.get_by_label("Comes from").select_option("")
+            ok("Part Master: AL10001 set to Outside, 30 delivery days (1.5 refused); the 'Comes from' filter finds it")
+
+            await goto("production")
+            await pg.click(".page-actions button:has-text('Sets')")
+            await dialog_ready()
+            sets_dlg = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="Sets"))
+            await sets_dlg.get_by_title("Edit T2-SET").click()
+            form = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="Edit set T2-SET"))
+            await form.get_by_placeholder("e.g. 300").fill("250")
+            await form.locator("button:has-text('Save')").click()
+            await toast("Set T2-SET saved")
+            await sets_dlg.locator("tr", has_text="T2-SET").locator("td", has_text="250").wait_for()
+            await pg.keyboard.press("Escape")
+            ok("Sets: T2-SET planned at 250 sets a month")
+
+            await goto("inventory")
+            await pg.click(".page-actions button:has-text('Suggested levels')")
+            sug = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="Suggested stock levels"))
+            await dialog_ready()
+            al_row = sug.locator("tr", has_text="AL10001")
+            await al_row.wait_for()
+            cells = await al_row.locator("td").all_inner_texts()
+            assert "500" in cells and "617" in cells, cells  # 250 x 2 / 30 a day: exactly 500 for 30 days, 616.7 -> 617
+            assert await sug.locator(".strip.warning", has_text="no delivery days").count() == 1
+            assert await al_row.get_by_label("Use the suggestion for AL10001").is_checked()
+            await sug.locator("button:has-text('Use suggested levels for 1 part')").click()
+            await toast("Levels updated for 1 part")
+            assert inv("AL10001")["min_level"] == 617 and inv("AL10001")["critical_level"] == 500
+            await sug.get_by_label("Safety days").fill("3")
+            await sug.locator("button:has-text('Save')").click()
+            await toast("Safety days set to 3")
+            await al_row.locator("td", has_text="550").wait_for()  # 16.67 x 33 = 550 exactly
+            await pg.keyboard.press("Escape")
+            ok("Suggested levels: AL10001 critical 500, low 617 applied; 3 safety days suggest low 550")
+
             # ---- Users: the owner adds a floor user; they log in and must choose their own password
             await pg.click(".user-btn")
             await pg.click(".popmenu button:has-text('Users')")
@@ -496,6 +553,7 @@ async def main():
             header = await pg.locator("table.data thead").first.inner_text()
             assert "Rate" not in header and "Value" not in header, header
             assert "₹" not in await pg.locator("#view").inner_text()
+            assert await pg.locator(".page-actions button:has-text('Suggested levels')").count() == 0  # owner only
             await pg.click(".page-actions button:has-text('Stock In')")
             await dialog_ready()
             assert await dlg.get_by_label("Rate per unit").count() == 0
@@ -506,6 +564,7 @@ async def main():
             await goto("parts")
             await pg.locator("table.data tbody tr").first.wait_for()
             assert await pg.locator(".page-actions button:has-text('Create Part')").count() == 0
+            await pg.locator("table.data tbody tr", has_text="AL10001").locator("td", has_text="Outside").wait_for()  # not money
             await pg.goto(f"{BASE}/#/sales")  # typed by hand: sent back home
             await pg.wait_for_function("() => location.hash === '#/home'")
             await pg.click(".user-btn")

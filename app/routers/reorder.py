@@ -35,13 +35,19 @@ def save_settings(body: ReorderSettingsIn, audit: Audit = Depends(auditor), db: 
 @router.post("/apply", dependencies=[Depends(LEVELS)])
 def apply(body: ReorderApplyIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     """Use the suggested levels for these parts. They are worked out again here, never taken from the screen."""
-    wanted = set(body.part_ids)
-    stock.lock_inventory(db, sorted(wanted))  # one at a time with anyone else changing these levels
-    rows = {r["part_id"]: r for r in reorder.suggestions(db)["rows"]}
-    missing = [pid for pid in sorted(wanted) if rows.get(pid, {}).get("suggested_min_level") is None]
-    if missing:
-        raise Invalid(f"{len(missing)} of these parts have no suggestion (no delivery days, not in a planned set, "
-                      "or inactive). Reload the list and try again.")
+    wanted = sorted(set(body.part_ids))
+
+    def current() -> dict[int, dict]:
+        rows = {r["part_id"]: r for r in reorder.suggestions(db)["rows"]}
+        missing = [pid for pid in wanted if rows.get(pid, {}).get("suggested_min_level") is None]
+        if missing:
+            raise Invalid(f"{len(missing)} of these parts have no suggestion (no delivery days, not in a planned set, "
+                          "inactive or not found). Reload the list and try again.")
+        return rows
+
+    current()  # parts that don't exist or have no suggestion are refused before anything is locked or written
+    stock.lock_inventory(db, wanted)  # one at a time with anyone else changing these levels
+    rows = current()  # again, with the levels as they are now that the rows are locked
     changed = []
     for pid in sorted(wanted, key=lambda p: rows[p]["part_no"]):
         r = rows[pid]

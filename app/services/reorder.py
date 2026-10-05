@@ -6,14 +6,17 @@ Decided with Aadish on 6 Oct 2026 (docs/DECISIONS.md):
 * Critical = daily use x delivery days: below this, stock runs out before a new order can arrive.
 * Low ("order now") = daily use x (delivery days + safety days). Safety days start at 7; the owner
   changes them on the Suggested levels screen.
-* Suggestions are rounded up to a whole number (never less stock than needed).
+* Suggestions are rounded up to a whole number (never less stock than needed). Daily use is kept as an
+  exact fraction (e.g. 50/3), so an exact whole number such as 500 is never rounded up to 501.
 * The app only suggests. The owner applies them (one part or all), so a level set by hand never
   changes without the owner.
 """
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
+from fractions import Fraction
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -26,7 +29,7 @@ from .production import component_totals
 SOURCES = ["Ace", "Indore", "Madhya Pradesh", "Bangalore", "Outside"]
 SOURCE_CODES = {"ACE": "Ace", "IN": "Indore", "OV-MP": "Madhya Pradesh", "OV-BLR": "Bangalore", "OV": "Outside"}
 
-DAYS_PER_MONTH = Decimal("30")
+DAYS_PER_MONTH = 30
 SAFETY_DAYS_KEY = "reorder_safety_days"
 DEFAULT_SAFETY_DAYS = 7
 MAX_SAFETY_DAYS = 365
@@ -78,8 +81,8 @@ def set_safety_days(db: Session, days: int) -> int:
     return days
 
 
-def daily_use(db: Session) -> tuple[dict[int, Decimal], list[ItemSet]]:
-    """Each part's use per day from the active sets that have a monthly plan, and those sets."""
+def daily_use(db: Session) -> tuple[dict[int, Fraction], list[ItemSet]]:
+    """Each part's use per day (exact) from the active sets that have a monthly plan, and those sets."""
     planned = list(
         db.execute(
             select(ItemSet)
@@ -92,7 +95,7 @@ def daily_use(db: Session) -> tuple[dict[int, Decimal], list[ItemSet]]:
             .order_by(ItemSet.code_key)
         ).scalars()
     )
-    use: dict[int, Decimal] = {}
+    use: dict[int, Fraction] = {}
     for item_set in planned:
         per_set: "OrderedDict[int, dict]" = OrderedDict()
         for line in item_set.lines:
@@ -100,19 +103,16 @@ def daily_use(db: Session) -> tuple[dict[int, Decimal], list[ItemSet]]:
                 continue  # an item without active components uses nothing
             component_totals(line.item, line.qty, into=per_set)
         for part_id, entry in per_set.items():
-            use[part_id] = use.get(part_id, Decimal("0")) + entry["qty_per"] * dec(item_set.monthly_plan) / DAYS_PER_MONTH
+            per_day = Fraction(entry["qty_per"]) * Fraction(dec(item_set.monthly_plan)) / DAYS_PER_MONTH
+            use[part_id] = use.get(part_id, Fraction(0)) + per_day
     return use, planned
 
 
-def _up(value: Decimal) -> Decimal:
-    return value.to_integral_value(rounding=ROUND_CEILING)
-
-
-def suggestion(per_day: Decimal, lead_days: int | None, margin: int) -> tuple[Decimal, Decimal] | None:
-    """(low, critical) or None when there is nothing to base it on."""
+def suggestion(per_day: Fraction, lead_days: int | None, margin: int) -> tuple[Decimal, Decimal] | None:
+    """(low, critical), each rounded up to a whole number, or None when there is nothing to base it on."""
     if lead_days is None or per_day <= 0:
         return None
-    return _up(per_day * (lead_days + margin)), _up(per_day * lead_days)
+    return Decimal(math.ceil(per_day * (lead_days + margin))), Decimal(math.ceil(per_day * lead_days))
 
 
 def suggestions(db: Session) -> dict:
@@ -139,7 +139,7 @@ def suggestions(db: Session) -> dict:
                 "unit": part.unit,
                 "source": part.source,
                 "lead_days": part.lead_days,
-                "per_day": f4(per_day),
+                "per_day": f4(Decimal(per_day.numerator) / Decimal(per_day.denominator)),
                 "min_level": f4(current_low),
                 "critical_level": f4(current_critical),
                 "suggested_min_level": None if sug is None else f4(sug[0]),
