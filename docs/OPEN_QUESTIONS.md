@@ -34,7 +34,7 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 
 ## Vendor and delivery-time sheet (6 Oct 2026, "T2 hatrck Child Part ,BOM+.xlsx", dated 27 Sep 2026)
 All 47 parts match the app's T2 parts. Codes: ACE (local), IN (Indore, local), OV-MP (outside, Madhya Pradesh), OV (outside), OV-BLR (1 part). Nothing is built from it yet; how to store it is still to be decided with Aadish (options A, B, C in the chat of 6 Oct 2026: own columns, proper Source and Delivery-days fields with suggested low and critical levels, or a full vendor list later).
-- "15-20" without a unit (air vent AP10002, lens cover AP10003): days? Ranges to be stored as the longer end?
+- Ranges (15-20, 15-30 days): store the longer end, for safety?
 - ACE and IN parts have no delivery time: about 1 day, or ask each?
 - OV-BLR: Bangalore? Does WF10002 (AC duct cover fabric, "-" in the sheet) come from the same place as WF10001?
 - "Plan Qty 750" in the header: 750 hatracks a month?

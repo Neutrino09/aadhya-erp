@@ -90,4 +90,4 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 ## 6 Oct 2026 (answers from Aadish)
 - Database passwords stay as they are for now, even though they were typed in the chat; Aadish will clear the chat log himself. deploy/fill-app-spec.sh is there for when they are changed.
 - In the vendor sheet, "1.0" as the delivery time for Plates 01 to 03 (AM10304, AM10001, AM10002) means 1 day.
-
+- "15-20" without a unit (air vent AP10002, lens cover AP10003) means 15 to 20 days.
