@@ -5,7 +5,7 @@ GitHub repository Neutrino09/aadhya-erp, with a managed PostgreSQL database in B
 erp.aadhyashaktitechnocraft.com. Claude Code does the set-up with Aadish; this file is the checklist,
 so the same steps can be repeated or checked later.
 
-## 1. Database (Databases → Create → PostgreSQL 16, Bangalore, 1 GB)
+## 1. Database (Databases → Create → PostgreSQL 18, Bangalore, 1 GB)
 1. Create the database `aadhya` (Users & Databases tab).
 2. Create two users on the same tab: `aadhya_owner` (owns the tables; upgrades and restores) and
    `aadhya_app` (what the running app uses). DigitalOcean shows each password once: put them straight
@@ -33,7 +33,8 @@ so the same steps can be repeated or checked later.
   - `MIGRATION_DATABASE_URL` = the aadhya_owner connection string
   - `DATABASE_URL` = the aadhya_app connection string
   It upgrades the database and sets the app login's rights before every deploy; if it fails, the
-  deploy stops and the running version stays.
+  deploy stops and the running version stays. (DigitalOcean's docs don't spell this out; checked on
+  5 Oct 2026 against their community answers. Watch the first failed deploy to confirm.)
 - **Web service** (1 GB, 1 instance, port 8000, health check `/api/health`). Settings:
   - `DATABASE_URL` = the aadhya_app connection string (encrypted). Not the bindable
     `${db.DATABASE_URL}`, which would hand over doadmin.
@@ -66,4 +67,4 @@ so the same steps can be repeated or checked later.
      different databases, and names the database before it asks for YES.
   4. Run the restore. It sets the app login's rights again and notes the restore in the audit trail.
   5. Put the Mac's `.env` back as it was, remove the Mac from Trusted sources, and scale the app up.
-- The Mac's PostgreSQL client tools must be at least the server's version (Postgres.app 18 is fine for 16).
+- The Mac's PostgreSQL client tools must be at least the server's version. Both are 18 (Postgres.app 18.6 on the Mac).

@@ -82,3 +82,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - The rights are set again after every upgrade and restore. A restore loads tables without their permissions, so they can't go missing.
 - On the Mac, one login still does everything (MIGRATION_DATABASE_URL empty).
 - Accepted: the app login can still add audit rows with any content, and can create a temporary table that hides audit_log for its own connection. Neither changes or removes existing entries. Anyone in control of the app could simply not write entries anyway. (Reviewer and tester, 5 Oct 2026.)
+
+## 5 Oct 2026 (PostgreSQL version online, decided by Aadish)
+- The DigitalOcean database runs PostgreSQL 18, the same as the Mac (Postgres.app 18.6). DigitalOcean offers 14 to 18. With both on 18, a backup made on the Mac restores online and back; a backup from 18 may not restore into 16. All tests already pass on 18.
+- docker-compose.yml still uses postgres:16-alpine. It is not used for the Mac or online, and switching it would make an existing Docker database volume unreadable, so it stays until someone uses Docker again.

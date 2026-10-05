@@ -3,7 +3,7 @@
 ## What this project is
 A simple manufacturing ERP for Aadish's company (Aadhya): real-time inventory, production and sales. Today it makes the T-2 bus hatrack (LH + RH) for FML; T-3 and the URBANIA project (with Ace) come later.
 
-Stack: FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16 (psycopg 3), plain JavaScript front end (no build step, no CDN), pytest. Current version: v1.2.1, built and tested outside a real Mac, running on Aadish's Mac only.
+Stack: FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18 (psycopg 3; the Mac and DigitalOcean both run 18), plain JavaScript front end (no build step, no CDN), pytest. Current version: v1.2.1, built and tested outside a real Mac, running on Aadish's Mac only.
 
 ## Current goal (read docs/PROJECT_PLAN.md before starting any work)
 1. Put the app online so the owner, floor staff and accounts can use it from anywhere (any network, phone or PC), with logins and roles.
