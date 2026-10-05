@@ -6,6 +6,7 @@ rate, a cost, a value, a sale or a customer, from any route.
 """
 import io
 import json
+import math
 import re
 
 import openpyxl
@@ -696,3 +697,145 @@ def test_accounts_rate_save_never_rewrites_the_levels(people, busy_factory):
     assert r.status_code == 200, r.text
     assert _stock(owner)[pid][1:] == (9, 4, 50)
     assert a.put(f"/api/inventory/{pid}/settings", json={"critical_level": 0, "rate": 50}).status_code == 403
+
+
+# ---------- level columns in the stock-count import; the monthly plan (reviewer's fixes, 6 Oct 2026) ----------
+
+def _with_levels(owner, busy_factory, levels):
+    """LH components (stocked by busy_factory) with these (low, critical) levels set by the owner:
+    [(part_id, part_no)] in the same order."""
+    lines = owner.get(f"/api/items/{busy_factory['item_id']}").json()["lines"][:len(levels)]
+    for line, (low, critical) in zip(lines, levels):
+        r = owner.put(f"/api/inventory/{line['part_id']}/settings", json={"min_level": low, "critical_level": critical})
+        assert r.status_code == 200, r.text
+    return [(line["part_id"], line["part_no"]) for line in lines]
+
+
+def _import(c, sheet, dry_run):
+    r = c.post(f"/api/inventory/import?dry_run={'true' if dry_run else 'false'}", files={"file": ("count.xlsx", sheet)})
+    assert r.status_code == 200, r.text
+    return r
+
+
+def _counts(answer):
+    return {k: answer[k] for k in ("error_count", "adjusted", "unchanged", "settings_updated", "levels_ignored",
+                                   "levels_lowered")}
+
+
+def test_floor_import_leaves_changed_levels_as_they_are_and_still_applies_the_counts(people, busy_factory):
+    """A count sheet exported before the owner changed levels (e.g. with Suggested levels): Floor's import
+    applies the counted quantities, leaves the level columns as they are, and says for how many parts
+    (levels_ignored). No error, no setting changed, check first and real run alike."""
+    owner, f = people[O], people[F]
+    (p1, n1), (p2, n2), (p3, n3) = _with_levels(owner, busy_factory, [(10, 4), (8, 3), (6, 2)])
+    before, ledger = _stock(owner), len(_ledger(owner))
+    count1 = math.floor(before[p1][0]) + 1  # differs from what is on hand
+    sheet = _count_sheet([
+        (n1, count1, None, 15, 4),             # counted: applied; Low Level 15 instead of 10: left as it is
+        (n2, None, None, 8, 1),                # nothing counted; Critical Level 1 instead of 3 (lower): left as it is
+        (n3, before[p3][0], None, 6, 2),       # the stored levels: nothing to say; counted = on hand: unchanged
+    ])
+    expected = {"error_count": 0, "adjusted": 1, "unchanged": 1, "settings_updated": 0, "levels_ignored": 2,
+                "levels_lowered": 0}
+    r = _import(f, sheet, dry_run=True)
+    assert _counts(r.json()) == expected, r.json()
+    _no_money(F, "import check", r)
+    assert _stock(owner) == before and len(_ledger(owner)) == ledger  # a check saves nothing
+
+    r = _import(f, sheet, dry_run=False)
+    assert _counts(r.json()) == expected, r.json()
+    _no_money(F, "import answer", r)
+    after = _stock(owner)
+    assert after[p1] == (count1,) + before[p1][1:]  # the count; levels and rate as they were
+    assert {k: v for k, v in after.items() if k != p1} == {k: v for k, v in before.items() if k != p1}
+    moves = _ledger(owner)
+    assert len(moves) == ledger + 1
+    assert (moves[0]["type"], moves[0]["part_id"], moves[0]["balance_after"]) == ("ADJUSTMENT", p1, count1)
+    entry = next(e for e in owner.get("/api/audit", params={"limit": 50}).json()["entries"] if e["action"] == "stock.import")
+    assert entry["username"] == F
+    assert entry["details"]["levels_left_as_they_are"] == 2
+    assert entry["details"]["settings_updated"] == 0 and entry["details"]["settings_changes"] == []
+
+
+def test_floor_import_with_a_rate_in_any_row_saves_nothing(people, busy_factory):
+    """Levels are left as they are, but a Rate is still refused, and the file is all or nothing:
+    the good row's count is not applied either."""
+    owner, f = people[O], people[F]
+    (p1, n1), (p2, n2) = _with_levels(owner, busy_factory, [(10, 4), (8, 3)])
+    before, ledger = _stock(owner), len(_ledger(owner))
+    sheet = _count_sheet([
+        (n1, math.floor(before[p1][0]) + 1, None, 15, None),   # fine on its own (level left as it is)
+        (n2, math.floor(before[p2][0]) + 1, 12.5, None, None),  # a rate: refused
+    ])
+    for dry_run in (True, False):
+        r = _import(f, sheet, dry_run)
+        assert r.json()["error_count"] == 1 and r.json()["errors"][0]["row"] == 3, r.json()
+        assert r.json()["errors"][0]["message"] == f"{n2}: leave Rate empty. Floor imports counted quantities only"
+        assert r.json()["settings_updated"] == 0
+        _no_money(F, "import answer", r)
+    assert _stock(owner) == before and len(_ledger(owner)) == ledger
+
+
+def test_owner_import_counts_parts_whose_levels_the_file_would_lower_and_still_applies_them(people, busy_factory):
+    """Usually an old file. The check step and the import say how many parts would get a lower low or critical
+    level (levels_lowered, one per part); raising a level or keeping it doesn't count. The levels are applied."""
+    owner = people[O]
+    stored = [(10, 4), (8, 3), (6, 2), (5, 1), (0, 0), (9, 5)]
+    in_file = [(9, 4),   # Low lower: counts
+               (8, 2),   # Critical lower: counts
+               (7, 3),   # both higher: doesn't count
+               (5, 1),   # as stored: doesn't count, no change
+               (2, 1),   # from nothing: higher, doesn't count
+               (1, 0)]   # both lower: counts once
+    parts = _with_levels(owner, busy_factory, stored)
+    sheet = _count_sheet([(no, None, None, low, critical) for (_, no), (low, critical) in zip(parts, in_file)])
+    before, ledger = _stock(owner), len(_ledger(owner))
+    expected = {"error_count": 0, "adjusted": 0, "unchanged": 0, "settings_updated": 5, "levels_ignored": 0,
+                "levels_lowered": 3}
+    assert _counts(_import(owner, sheet, dry_run=True).json()) == expected
+    assert _stock(owner) == before
+    assert _counts(_import(owner, sheet, dry_run=False).json()) == expected
+    after = _stock(owner)
+    for (pid, no), (low, critical) in zip(parts, in_file):
+        assert after[pid] == (before[pid][0], low, critical, before[pid][3]), no  # quantity and rate as they were
+    assert len(_ledger(owner)) == ledger  # levels are not stock movements
+    entry = next(e for e in owner.get("/api/audit", params={"limit": 50}).json()["entries"] if e["action"] == "stock.import")
+    assert entry["username"] == O and len(entry["details"]["settings_changes"]) == 5
+
+    # a file that only raises levels (or keeps them) warns about nothing
+    (_, n1), (_, n2) = parts[:2]
+    raise_only = _count_sheet([(n1, None, None, 20, 10), (n2, None, None, 8, 2)])
+    for dry_run in (True, False):
+        answer = _import(owner, raise_only, dry_run).json()
+        assert (answer["error_count"], answer["levels_lowered"], answer["levels_ignored"]) == (0, 0, 0), answer
+    assert _stock(owner)[parts[0][0]][1:3] == (20, 10)
+
+
+def test_floor_never_receives_the_monthly_plan(people, busy_factory):
+    """'Sets a month' is close to FML's volume: Floor gets it from no answer until Aadish decides
+    (docs/OPEN_QUESTIONS.md, 6 Oct 2026). Every GET route Floor may use is tried. Owner and Accounts get it."""
+    owner, f = people[O], people[F]
+    set_id = busy_factory["set_id"]
+    t2 = owner.get(f"/api/sets/{set_id}").json()
+    body = {"code": t2["code"], "name": t2["name"], "notes": t2["notes"], "monthly_plan": 987.75,
+            "lines": [{"item_id": line["item_id"], "qty": line["qty"]} for line in t2["lines"]]}
+    r = owner.put(f"/api/sets/{set_id}", json=body)
+    assert r.status_code == 200 and r.json()["monthly_plan"] == 987.75, r.text
+    ids = {k: busy_factory[k] for k in ("part_id", "item_id", "order_id", "set_id")}
+    checked = []
+    for method, route in api_routes():
+        if method != "GET" or F not in EXPECTED[(method, route.path)] or route.path.endswith("/export"):
+            continue
+        path = route.path.format(**{k: ids.get(k, 1) for k in re.findall(r"\{([a-z_]+)\}", route.path)})
+        r = f.get(path + ("?entity=part" if route.path == "/api/fields" else ""))
+        assert r.status_code == 200, f"floor {path}: {r.status_code} {r.text}"
+        assert "monthly_plan" not in set(_walk_keys(r.json())), f"floor got monthly_plan from {path}"
+        assert "987.75" not in r.text, f"floor saw the plan in {path}"
+        checked.append(path)
+    assert {"/api/sets", f"/api/sets/{set_id}"} <= set(checked) and len(checked) >= 8, checked
+    r = f.post(f"/api/sets/{set_id}/check", json={"count": 1})
+    assert r.status_code == 200 and "monthly_plan" not in set(_walk_keys(r.json())) and "987.75" not in r.text
+    for role in (O, A):
+        assert people[role].get(f"/api/sets/{set_id}").json()["monthly_plan"] == 987.75, role
+        assert next(s for s in people[role].get("/api/sets").json() if s["id"] == set_id)["monthly_plan"] == 987.75
+    assert people[V].get("/api/sets").status_code == 403

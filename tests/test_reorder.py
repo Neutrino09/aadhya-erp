@@ -4,7 +4,10 @@ Daily use = sets a month x the part's qty in one set / 30, over active sets with
 Critical = ceil(daily use x delivery days); Low = ceil(daily use x (delivery days + safety days)).
 """
 import io
+import json
 import math
+import threading
+from decimal import Decimal
 from fractions import Fraction
 
 import pytest
@@ -12,8 +15,10 @@ from openpyxl import Workbook, load_workbook
 from sqlalchemy import create_engine, inspect, text
 
 from app import database, migrate
-from conftest import add_user, client_as, log_in
+from conftest import TEST_DATABASE_URL, add_user, client_as, log_in
 from test_db_roles import two_logins  # noqa: F401  (the two-login fixture)
+
+ON_POSTGRES = bool(TEST_DATABASE_URL)
 
 # ---------- helpers ----------
 
@@ -640,3 +645,454 @@ def test_the_app_login_reads_and_writes_app_settings_after_upgrading_from_0006(t
         assert conn.execute("SELECT value FROM app_settings").fetchone()[0] == "5"
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DROP TABLE app_settings")
+
+
+# ---------- 8. the reviewer's fixes (commit b155066; DECISIONS.md, 6 Oct 2026) ----------
+
+def _other_roles():
+    for role in ("floor", "viewer", "accounts"):
+        add_user(role, role)
+    return {role: client_as(role) for role in ("floor", "viewer", "accounts")}
+
+
+def _trail_size(c):
+    return len(c.get("/api/audit", params={"limit": 500}).json()["entries"])
+
+
+# --- Floor gets sets without "Sets a month" (OPEN_QUESTIONS.md: hidden from Floor until Aadish answers) ---
+
+def test_floor_gets_sets_without_the_monthly_plan_owner_and_accounts_with_it(client):
+    """The key is left out of Floor's answers altogether (built without it, not set to 0). Viewer can't open
+    sets at all. Owner and Accounts get it, also in the answers to their own changes."""
+    t2 = _plan(client, _t2(client), 300)
+    others = _other_roles()
+    floor, viewer, accounts = others["floor"], others["viewer"], others["accounts"]
+    for who, c in (("owner", client), ("accounts", accounts)):
+        listed = {s["code"]: s for s in c.get("/api/sets").json()}
+        assert listed["T2-SET"]["monthly_plan"] == 300, who
+        assert c.get(f"/api/sets/{t2['id']}").json()["monthly_plan"] == 300, who
+
+    r = floor.get("/api/sets")
+    assert r.status_code == 200, r.text
+    assert r.json() and all("monthly_plan" not in s for s in r.json()), r.json()
+    r = floor.get(f"/api/sets/{t2['id']}")
+    assert r.status_code == 200, r.text
+    assert "monthly_plan" not in r.json(), r.json()
+    # everything Floor needs to record the set is still there
+    assert r.json()["code"] == "T2-SET" and r.json()["status"] == "Active"
+    assert [line["item_code"] for line in r.json()["lines"]] == ["AS-60110", "AS-60111"]
+    for path in ("/api/sets", f"/api/sets/{t2['id']}"):
+        assert viewer.get(path).status_code == 403, path
+
+    for who, c, code in (("owner", client, "O-SET"), ("accounts", accounts, "A-SET")):
+        r = c.post("/api/sets", json={**_set_body(t2, code=code), "monthly_plan": 45})
+        assert r.status_code == 201 and r.json()["monthly_plan"] == 45, (who, r.text)
+        made = r.json()
+        r = c.put(f"/api/sets/{made['id']}", json=_set_body(made, monthly_plan=50))
+        assert r.status_code == 200 and r.json()["monthly_plan"] == 50, (who, r.text)
+        r = c.post(f"/api/sets/{made['id']}/status", json={"status": "Inactive"})
+        assert r.status_code == 200 and r.json()["monthly_plan"] == 50, (who, r.text)
+    listed = {s["code"]: s for s in floor.get("/api/sets").json()}
+    assert {"T2-SET", "O-SET", "A-SET"} <= set(listed)
+    assert not [s for s in listed.values() if "monthly_plan" in s]
+    # and Floor still can't change it
+    assert floor.put(f"/api/sets/{t2['id']}", json=_set_body(t2, monthly_plan=1)).status_code == 403
+    assert _t2(client)["monthly_plan"] == 300
+
+
+# --- 'Source' and 'Delivery days' are standard Part Master columns; 'Vendor' is not read any more ---
+
+STANDARD_PART_LABELS = [
+    "Source", "source", "SOURCE", "Source.",
+    "Delivery days", "DELIVERY DAYS", "delivery days.",
+    "Delivery time (days)", "delivery time (days).",
+    "Lead days", "LEAD DAYS.", "Lead time", "lead time.", "Lead time (days)", "Lead Time (Days).",
+]
+
+
+def test_a_part_column_cant_be_called_source_or_delivery_days(client):
+    """Adding or renaming a custom Part Master column to Source, Delivery days or any header the Part Master
+    import reads for them (any case, with or without a dot) is refused; nothing is recorded."""
+    r = client.post("/api/fields", json={"entity": "part", "label": "Drawing Ref", "type": "text"})
+    assert r.status_code == 201, r.text
+    field = r.json()
+    trail = _trail_size(client)
+    for label in STANDARD_PART_LABELS:
+        for kind in ("text", "number"):
+            r = client.post("/api/fields", json={"entity": "part", "label": label, "type": kind})
+            assert r.status_code == 409, (label, kind, r.status_code, r.text)
+            assert r.json()["detail"] == f"'{label}' is already a standard column", r.json()
+        r = client.put(f"/api/fields/{field['id']}", json={"label": label})
+        assert r.status_code == 409, (label, r.status_code, r.text)
+        assert r.json()["detail"] == f"'{label}' is already a standard column", r.json()
+    assert [f["label"] for f in client.get("/api/fields?entity=part").json()] == ["Drawing Ref"]
+    assert _trail_size(client) == trail
+
+
+def test_party_and_item_line_columns_may_still_be_called_source(client):
+    for entity in ("party", "item_line"):
+        for label in ("Source", "Delivery days", "Lead time"):
+            r = client.post("/api/fields", json={"entity": entity, "label": label, "type": "text"})
+            assert r.status_code == 201, (entity, label, r.text)
+        assert [f["label"] for f in client.get(f"/api/fields?entity={entity}").json()] == \
+            ["Source", "Delivery days", "Lead time"]
+    # renaming one of them to another of these names is fine too
+    fid = client.get("/api/fields?entity=party").json()[0]["id"]
+    r = client.put(f"/api/fields/{fid}", json={"label": "Lead days"})
+    assert r.status_code == 200 and r.json()["label"] == "Lead days", r.text
+
+
+def test_a_part_column_the_import_would_read_as_source_or_delivery_days_is_refused(client):
+    """BUG (found 6 Oct 2026): the Part Master import matches headers loosely (tabular.norm drops spaces and
+    punctuation), so a custom column called 'Lead-time', 'Delivery-days' or 'Source:' is READ by the import
+    as Delivery days / Source, while the custom-column check (services/fields.py) only lower-cases and drops
+    dots, so it lets these names through. DECISIONS.md (6 Oct 2026): every header the import reads for
+    Source and Delivery days is a standard column name, so no custom column may use them.
+    What goes wrong today: a part column 'Lead-time' edited in the Part Master export and imported back is
+    silently left as it was (the header is taken for Delivery days, which comes first); in a file without a
+    'Delivery days' column its text is read as delivery days ('must be a whole number of days')."""
+    from app.routers.parts import IMPORT_COLUMNS
+    from app.services.tabular import norm
+
+    read_as_standard = {norm(alias) for field in ("source", "lead_days") for alias in IMPORT_COLUMNS[field]}
+    added = ("Lead-time", "Delivery-days", "Source:", "Lead_time", "LeadTime", "Delivery days:")
+    renamed = ("Source .", "Lead-time (days)")  # "Source ." is refused when adding a column, not when renaming
+    for label in added + renamed:
+        assert norm(label) in read_as_standard, label  # the import reads this header as Source / Delivery days
+    accepted = []
+    for label in added:
+        r = client.post("/api/fields", json={"entity": "part", "label": label, "type": "text"})
+        if r.status_code != 409:
+            accepted.append(f"added '{label}' ({r.status_code})")
+    r = client.post("/api/fields", json={"entity": "part", "label": "Drawing Ref", "type": "text"})
+    fid = r.json()["id"]
+    for label in renamed:
+        r = client.put(f"/api/fields/{fid}", json={"label": label})
+        if r.status_code != 409:
+            accepted.append(f"renamed to '{label}' ({r.status_code})")
+    assert accepted == [], "custom part columns the import reads as Source / Delivery days: " + "; ".join(accepted)
+
+
+def test_vendor_and_comes_from_are_no_longer_read_by_the_part_master_import(client):
+    """'Vendor' is kept for a real vendor list later (option C); 'Comes from' was the screens' old name.
+    A file with only Part No. and one of them changes nothing and has no error (not even for 'Mumbai')."""
+    _lead(client, "AL10001", 30, source="Ace")
+    before = _parts(client)
+    for header in ("Vendor", "Comes from"):
+        files = _xlsx([["Part No.", header], ["AL10001", "Outside"], ["WF10001", "Mumbai"]])
+        for dry in (True, False):
+            r = client.post("/api/parts/import", files=files, params={"dry_run": dry})
+            assert r.status_code == 200, r.text
+            res = r.json()
+            assert (res["error_count"], res["created"], res["updated"], res["unchanged"]) == (0, 0, 0, 2), (header, res)
+        assert _audit(client, "part.import")[0]["details"]["changed_parts"] == [], header
+    assert _parts(client) == before
+    assert (before["AL10001"]["source"], before["WF10001"]["source"]) == ("Ace", "")
+
+
+def test_the_import_file_made_from_aadishs_sheet_still_reads(client):
+    """Header row of '~/Downloads/T2 source and delivery days (import).xlsx' (made from Aadish's vendor sheet,
+    6 Oct 2026): Source and Delivery days are read; the columns there for reading only change nothing."""
+    header = ["Part No.", "Name (only for reading)", "Source", "Delivery days", "Code in your sheet",
+              "Time in your sheet", "How it was read"]
+    files = _xlsx([header,
+                   ["AP10001", "Vertical Support", "Ace", 1, "ACE", None, "ACE/Indore: 1 day (Aadish, 6 Oct)"],
+                   ["WF10002", "Not the real name", "Bangalore", 20, "OV-BLR", "15-20", "the longer end"]])
+    res = client.post("/api/parts/import", files=files, params={"dry_run": False}).json()
+    assert res["error_count"] == 0 and res["updated"] == 2 and res["created"] == 0, res
+    parts = _parts(client)
+    assert (parts["AP10001"]["source"], parts["AP10001"]["lead_days"]) == ("Ace", 1)
+    assert (parts["WF10002"]["source"], parts["WF10002"]["lead_days"]) == ("Bangalore", 20)
+    assert parts["WF10002"]["part_name"] == "AC Duct Assy Cover"
+
+
+# --- an item that can't be produced adds nothing to the suggestions ---
+
+@pytest.mark.parametrize("how", ["item inactive", "its part inactive"])
+def test_an_item_that_cant_be_produced_adds_nothing_even_in_a_planned_set(client, how):
+    """RH (AS-60111) inactive in Item Master Data, or its own part inactive in Part Master: recording T2-SET is
+    refused then, so only the LH counts and every component's daily use halves. Active again: as before."""
+    _plan(client, _t2(client), 300)
+    _lead(client, "AL10001", 30)
+    _lead(client, "WF10001", 1)
+    rh = _items(client)["AS-60111"]
+
+    def switch(status):
+        if how == "item inactive":
+            r = client.put(f"/api/items/{rh['id']}", json={"status": status})
+        else:
+            r = client.post(f"/api/parts/{rh['part_id']}/status", json={"status": status})
+        assert r.status_code == 200, r.text
+
+    def levels(row):
+        return row["per_day"], row["suggested_critical_level"], row["suggested_min_level"]
+
+    full = _rows(client)
+    assert levels(full["AL10001"]) == (20, 600, 740)
+    assert levels(full["WF10001"]) == (51.5, 52, 412)
+
+    switch("Inactive")
+    half = _rows(client)
+    assert set(half) == set(full)  # LH and RH have the same components
+    for part_no, row in full.items():
+        assert half[part_no]["per_day"] == pytest.approx(row["per_day"] / 2, abs=1e-4), part_no
+    assert levels(half["AL10001"]) == (10, 300, 370)
+    assert levels(half["WF10001"]) == (25.75, 26, 206)  # 25.75 a day: x1 = 25.75 -> 26; x8 = 206 exactly
+    # applying now uses the LH alone
+    al = _part(client, "AL10001")["id"]
+    r = client.post("/api/reorder/apply", json={"part_ids": [al]})
+    assert r.status_code == 200 and r.json()["applied"] == 1, r.text
+    inv = _inventory(client)["AL10001"]
+    assert (inv["min_level"], inv["critical_level"]) == (370, 300)
+
+    switch("Active")
+    again = _rows(client)
+    assert {k: v["per_day"] for k, v in again.items()} == {k: v["per_day"] for k, v in full.items()}
+    assert levels(again["AL10001"]) == (20, 600, 740)
+    assert again["AL10001"]["differs"] is True  # the stored 370 / 300 were worked out for the LH alone
+
+
+# --- 'sNaN', 'NaN' and 'Infinity' as delivery days ---
+
+NOT_NUMBERS = ["sNaN", "NaN", "Infinity", "-Infinity", "snan", "nan", "inf", "-inf"]
+
+
+def test_not_a_number_delivery_days_in_an_import_are_a_plain_row_error(client):
+    """Python's Decimal reads all of these as 'numbers'; the import must give the row its plain error (no 500),
+    for Excel and CSV, check and real run, and save nothing (all or nothing)."""
+    for days in NOT_NUMBERS:
+        xlsx = _xlsx([["Part No.", "Source", "Delivery days", "Part Name", "Category", "Unit"],
+                      ["WF10001", "Ace", 2, None, None, None],
+                      ["AL10001", "OV", days, None, None, None],
+                      ["NEW-NAN", "OV", days, "Bracket", "Hardware", "Nos"]])
+        csv = {"file": ("parts.csv", ("Part No.,Source,Delivery days,Part Name,Category,Unit\n"
+                                      f"WF10001,Ace,2,,,\nAL10001,OV,{days},,,\nNEW-NAN,OV,{days},Bracket,Hardware,Nos\n"
+                                      ).encode(), "text/csv")}
+        for kind, upload in (("xlsx", xlsx), ("csv", csv)):
+            for dry in (True, False):
+                r = client.post("/api/parts/import", files=upload, params={"dry_run": dry})
+                assert r.status_code == 200, (days, kind, r.status_code, r.text)
+                res = r.json()
+                assert res["error_count"] == 2 and [e["row"] for e in res["errors"]] == [3, 4], (days, kind, res)
+                for e in res["errors"]:
+                    assert e["message"] == f"Delivery days must be a whole number of days (got '{days}')", (days, kind, e)
+    parts = _parts(client)
+    assert (parts["WF10001"]["source"], parts["WF10001"]["lead_days"]) == ("", None)
+    assert (parts["AL10001"]["source"], parts["AL10001"]["lead_days"]) == ("", None)
+    assert "NEW-NAN" not in parts
+    assert _audit(client, "part.import") == []
+
+
+def test_not_a_number_delivery_days_sent_as_text_to_the_api_are_refused_plainly(client):
+    p = _lead(client, "AL10001", 30, source="Ace")
+    for days in ("sNaN", "NaN", "Infinity", "-Infinity"):
+        r = client.put(f"/api/parts/{p['id']}", json=_part_body(p, lead_days=days))
+        assert r.status_code == 422, (days, r.status_code, r.text)
+        assert r.json()["detail"] == "Delivery days must be a whole number", (days, r.json())
+        r = client.post("/api/parts", json={"part_no": "NEW-NAN", "part_name": "n", "unit": "Nos",
+                                            "category": "Hardware", "lead_days": days})
+        assert r.status_code == 422, (days, r.status_code, r.text)
+        assert r.json()["detail"] == "Delivery days must be a whole number", (days, r.json())
+    p = _part(client, "AL10001")
+    assert (p["source"], p["lead_days"]) == ("Ace", 30)
+    assert "NEW-NAN" not in _parts(client)
+
+
+def test_bare_nan_and_infinity_in_a_request_get_plain_words_too(client):
+    """BUG (found 6 Oct 2026, minor): Python's JSON reader takes the bare words NaN, Infinity and -Infinity as
+    numbers (not standard JSON; a browser never sends them, another program can). They are refused, but the
+    answer reads 'Delivery days Input should be a finite number': main._MESSAGES has no plain words for
+    pydantic's 'finite number' (nor for 'Input should be a valid list', a part list that isn't a list)."""
+    p = _part(client, "AL10001")
+    sent = []
+    for raw in ("NaN", "Infinity", "-Infinity"):
+        sent.append((f"PUT /api/parts lead_days={raw}", "PUT", f"/api/parts/{p['id']}",
+                     json.dumps(_part_body(p))[:-1] + f', "lead_days": {raw}}}'))
+        sent.append((f"PUT /api/reorder/settings safety_days={raw}", "PUT", "/api/reorder/settings",
+                     f'{{"safety_days": {raw}}}'))
+    sent.append(('POST /api/reorder/apply part_ids="x"', "POST", "/api/reorder/apply", '{"part_ids": "x"}'))
+    leaks = []
+    for what, method, path, body in sent:
+        r = client.request(method, path, content=body, headers={"Content-Type": "application/json"})
+        assert r.status_code == 422, (what, r.status_code, r.text)
+        if "Input should" in r.json()["detail"]:
+            leaks.append(f"{what}: {r.json()['detail']!r}")
+    assert _part(client, "AL10001")["lead_days"] is None
+    assert client.get("/api/reorder").json()["safety_days"] == 7
+    assert leaks == [], "not plain words:\n" + "\n".join(leaks)
+
+
+# --- plain messages: limits in Indian format, list sizes, the field's name instead of a list position ---
+
+def test_limit_messages_are_plain_words_in_indian_format(client):
+    p = _part(client, "AL10001")
+    r = client.put(f"/api/parts/{p['id']}", json=_part_body(p, lead_days=366))
+    assert r.status_code == 422 and r.json()["detail"] == "Delivery days can't be more than 365", r.text
+    r = client.post("/api/parts", json={"part_no": "NEW-366", "part_name": "n", "unit": "Nos", "category": "Hardware",
+                                        "lead_days": 366})
+    assert r.status_code == 422 and r.json()["detail"] == "Delivery days can't be more than 365", r.text
+    r = client.put("/api/reorder/settings", json={"safety_days": 366})
+    assert r.status_code == 422 and r.json()["detail"] == "Safety days can't be more than 365", r.text
+
+    t2 = _t2(client)
+    for plan in (2000000, 1000000.5):
+        r = client.put(f"/api/sets/{t2['id']}", json=_set_body(t2, monthly_plan=plan))
+        assert r.status_code == 422 and r.json()["detail"] == "Sets a month can't be more than 10,00,000", (plan, r.text)
+    r = client.post("/api/sets", json={**_set_body(t2, code="BIG"), "monthly_plan": 2000000})
+    assert r.status_code == 422 and r.json()["detail"] == "Sets a month can't be more than 10,00,000", r.text
+    assert _t2(client)["monthly_plan"] == 0
+    assert "BIG" not in {s["code"] for s in client.get("/api/sets").json()}
+    assert "NEW-366" not in _parts(client)
+    # the limits themselves are allowed
+    assert _plan(client, t2, 1000000)["monthly_plan"] == 1000000
+    assert _lead(client, "AL10001", 365)["lead_days"] == 365
+
+
+@pytest.mark.parametrize("body, detail", [
+    ({"part_ids": []}, "Part list needs at least one entry"),
+    ({"part_ids": ["x"]}, "Part list must be a whole number"),
+    ({"part_ids": [1, "x"]}, "Part list must be a whole number"),
+    ({"part_ids": list(range(1, 5002))}, "Part list can't have more than 5,000 entries"),
+    ({}, "Part list is required"),
+])
+def test_apply_messages_name_the_part_list_not_a_position_in_it(client, body, detail):
+    r = client.post("/api/reorder/apply", json=body)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == detail, r.json()
+    assert not r.json()["detail"][:1].isdigit()  # '0 must be a whole number' was the position in the list
+    assert _audit(client, "stock.levels_suggested") == []
+
+
+def test_apply_with_exactly_5000_parts_passes_the_size_check(client):
+    r = client.post("/api/reorder/apply", json={"part_ids": list(range(1, 5001))})
+    assert r.status_code == 422, r.text
+    assert "of these parts have no suggestion" in r.json()["detail"], r.json()  # nothing is planned yet
+    assert r.json()["reload"] is True
+
+
+# --- a part without a suggestion: '1 of these parts has', and the screen reloads ---
+
+def test_apply_with_one_part_that_has_no_suggestion_says_so_and_asks_for_a_reload(client):
+    _plan(client, _t2(client), 300)
+    _lead(client, "AL10001", 30)
+    al, wf = _part(client, "AL10001")["id"], _part(client, "WF10001")["id"]  # WF10001: no delivery days
+    unplanned = _part(client, "AS-60110")["id"]  # the hatrack itself is no set's component
+    trail = _trail_size(client)
+    for ids in ([wf], [al, wf], [987654], [al, 987654], [unplanned]):
+        r = client.post("/api/reorder/apply", json={"part_ids": ids})
+        assert r.status_code == 422, (ids, r.text)
+        assert r.json()["detail"] == (
+            "1 of these parts has no suggestion now (no delivery days, not in a planned set, inactive or not found). "
+            "The list has been loaded again: check it and try again."), r.json()
+        assert r.json()["reload"] is True
+    r = client.post("/api/reorder/apply", json={"part_ids": [al, wf, unplanned]})
+    assert r.status_code == 422 and r.json()["detail"].startswith("2 of these parts have no suggestion now"), r.text
+    assert r.json()["reload"] is True
+    assert _trail_size(client) == trail and _inventory(client)["AL10001"]["min_level"] == 0
+
+    # LH and RH both out of production: the planned set uses nothing, so AL10001 has no suggestion now either
+    for code in ("AS-60110", "AS-60111"):
+        assert client.put(f"/api/items/{_items(client)[code]['id']}", json={"status": "Inactive"}).status_code == 200
+    assert _rows(client) == {}
+    r = client.post("/api/reorder/apply", json={"part_ids": [al]})
+    assert r.status_code == 422 and r.json()["detail"].startswith("1 of these parts has no suggestion now"), r.text
+    assert r.json()["reload"] is True
+    assert _inventory(client)["AL10001"]["min_level"] == 0
+    assert _audit(client, "stock.levels_suggested") == []
+
+
+# --- safety days: each audit entry has the true old value ---
+
+def test_safety_days_saved_twice_in_a_row_are_audited_with_the_true_old_values(client):
+    for days in (3, 5, 5):
+        r = client.put("/api/reorder/settings", json={"safety_days": days})
+        assert r.status_code == 200 and r.json()["safety_days"] == days, r.text
+    entries = sorted(_audit(client, "settings.reorder"), key=lambda e: e["id"])
+    assert [e["details"]["safety_days"] for e in entries] == [[7, 3], [3, 5]]  # the same value again: no entry
+    assert [e["summary"] for e in entries] == ["Safety days for suggested levels: 7 -> 3",
+                                               "Safety days for suggested levels: 3 -> 5"]
+    assert client.get("/api/reorder").json()["safety_days"] == 5
+
+
+@pytest.mark.skipif(not ON_POSTGRES, reason="row locks: PostgreSQL only")
+def test_two_safety_day_saves_at_the_same_moment_queue_up_and_audit_the_true_old_values(client):
+    """Two owners save at the same moment while the setting's row is locked. Each save must read the old value
+    only once it holds the row (reorder.safety_days(lock=True)), so the entries chain up: 7 -> a, a -> b.
+    Without the lock both would read 7: [7, 3] and [7, 5]."""
+    add_user("owner2", "owner")
+    browsers = {3: client_as("owner"), 5: client_as("owner2")}
+    codes = {}
+
+    def save(days):
+        codes[days] = browsers[days].put("/api/reorder/settings", json={"safety_days": days}).status_code
+
+    holder = database.write_session()
+    threads = [threading.Thread(target=save, args=(days,)) for days in (3, 5)]
+    try:
+        holder.execute(text("SELECT value FROM app_settings WHERE key = 'reorder_safety_days' FOR UPDATE"))
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(1.5)
+        assert all(t.is_alive() for t in threads), "both saves should wait for the setting's row"
+    finally:
+        holder.rollback()
+        holder.close()
+    for t in threads:
+        t.join(30)
+    assert codes == {3: 200, 5: 200}, codes
+    chain = [e["details"]["safety_days"] for e in sorted(_audit(client, "settings.reorder"), key=lambda e: e["id"])]
+    assert len(chain) == 2 and chain[0][0] == 7 and chain[1][0] == chain[0][1], chain
+    assert {chain[0][1], chain[1][1]} == {3, 5}
+    assert client.get("/api/reorder").json()["safety_days"] == chain[1][1]
+
+
+# --- applying stores the exact numbers ---
+
+def test_applied_levels_are_stored_exactly_and_audited_as_plain_text(client):
+    from app.models import Inventory
+
+    t2 = _plan(client, _t2(client), 250)  # 16.666.. a day: critical exactly 500 (not 501), low 617
+    _lead(client, "AL10001", 30)
+    al = _part(client, "AL10001")["id"]
+
+    def stored():
+        db = database.write_session()
+        try:
+            inv = db.get(Inventory, al)
+            return inv.min_level, inv.critical_level
+        finally:
+            db.close()
+
+    def stored_as_text():
+        if not ON_POSTGRES:
+            return tuple(str(v) for v in stored())
+        engine = create_engine(TEST_DATABASE_URL)
+        try:
+            with engine.connect() as conn:
+                return tuple(conn.execute(text("SELECT min_level::text, critical_level::text FROM inventory "
+                                               "WHERE part_id = :p"), {"p": al}).one())
+        finally:
+            engine.dispose()
+
+    r = client.post("/api/reorder/apply", json={"part_ids": [al]})
+    assert r.status_code == 200 and r.json()["applied"] == 1, r.text
+    low, critical = stored()
+    assert isinstance(low, Decimal) and isinstance(critical, Decimal)
+    assert (low, critical) == (Decimal("617"), Decimal("500"))
+    assert stored_as_text() == ("617.0000", "500.0000")
+    e = _audit(client, "stock.levels_suggested")[0]
+    assert e["details"]["parts"] == [{"part_no": "AL10001", "min_level": ["0", "617"], "critical_level": ["0", "500"]}]
+    assert e["details"]["safety_days"] == 7
+
+    # a much bigger plan: the old values are the stored ones, big numbers in Indian format
+    _plan(client, client.get(f"/api/sets/{t2['id']}").json(), 100000)  # 6666.66.. a day
+    r = client.post("/api/reorder/apply", json={"part_ids": [al]})
+    assert r.status_code == 200 and r.json()["applied"] == 1, r.text
+    assert stored() == (Decimal("246667"), Decimal("200000"))
+    assert stored_as_text() == ("246667.0000", "200000.0000")
+    e = _audit(client, "stock.levels_suggested")[0]
+    assert e["details"]["parts"] == [{"part_no": "AL10001", "min_level": ["617", "2,46,667"],
+                                      "critical_level": ["500", "2,00,000"]}]
+    row = _rows(client)["AL10001"]
+    assert (row["min_level"], row["critical_level"], row["differs"]) == (246667, 200000, False)
