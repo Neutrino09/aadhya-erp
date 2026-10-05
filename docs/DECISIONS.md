@@ -81,3 +81,4 @@ Newest at the bottom. Add a line whenever Aadish decides something.
   - The running app is given only the app login. So not even someone who took over the app could change or delete the audit trail, switch its guard off or change tables. Tests prove the database refuses each of those.
 - The rights are set again after every upgrade and restore. A restore loads tables without their permissions, so they can't go missing.
 - On the Mac, one login still does everything (MIGRATION_DATABASE_URL empty).
+- Accepted: the app login can still add audit rows with any content, and can create a temporary table that hides audit_log for its own connection. Neither changes or removes existing entries. Anyone in control of the app could simply not write entries anyway. (Reviewer and tester, 5 Oct 2026.)

@@ -24,6 +24,11 @@ from app.main import app  # noqa: E402
 HEADERS = {"X-Requested-With": "aadhya-erp"}
 PASSWORD = "test-password-123"
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "")
+# Optional: run the tests on the app's own login (app/db_roles.py). TEST_DATABASE_URL is then the owner login
+# of a throwaway database, and this is the separate app login for the same database. Each test's fresh schema
+# is made and upgraded by the owner, the app login gets its rights, and the app runs on the app login.
+# tests/test_db_roles.py::test_the_whole_suite_on_the_app_login sets both up and cleans up afterwards.
+TEST_APP_DATABASE_URL = os.getenv("TEST_APP_DATABASE_URL", "")
 
 
 def _fresh_database_url(tmp_path) -> str:
@@ -36,6 +41,11 @@ def _fresh_database_url(tmp_path) -> str:
         conn.execute(text("DROP SCHEMA public CASCADE"))
         conn.execute(text("CREATE SCHEMA public"))
     engine.dispose()
+    if TEST_APP_DATABASE_URL:
+        from app import db_roles
+
+        db_roles.prepare(TEST_DATABASE_URL, TEST_APP_DATABASE_URL)
+        return TEST_APP_DATABASE_URL
     return TEST_DATABASE_URL
 
 
