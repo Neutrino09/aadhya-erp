@@ -167,7 +167,7 @@ async function openSuggestedLevels() {
   const applyBtn = button('Use suggested levels', { kind: 'primary', onClick: apply });
   const table = dataTable({
     columns: [
-      { key: 'pick', label: '', render: (r) => r.suggested_min_level === null ? '' : h('input', {
+      { key: 'pick', label: '', render: (r) => !r.differs ? '' : h('input', {
         type: 'checkbox', checked: chosen.has(r.part_id), 'aria-label': `Use the suggestion for ${r.part_no}`,
         onClick: (e) => e.stopPropagation(),
         onChange: (e) => { if (e.target.checked) chosen.add(r.part_id); else chosen.delete(r.part_id); refreshButton(); },
@@ -203,7 +203,7 @@ async function openSuggestedLevels() {
     );
   }
   function refreshButton() {
-    const n = [...chosen].filter((id) => data.rows.some((r) => r.part_id === id && r.suggested_min_level !== null)).length;
+    const n = [...chosen].filter((id) => data.rows.some((r) => r.part_id === id && r.differs)).length;
     applyBtn.textContent = n ? `Use suggested levels for ${n} ${n === 1 ? 'part' : 'parts'}` : 'Use suggested levels';
     applyBtn.disabled = n === 0;
   }
@@ -234,7 +234,7 @@ async function openSuggestedLevels() {
 
   async function apply() {
     msg.replaceChildren();
-    const picked = data.rows.filter((r) => chosen.has(r.part_id) && r.suggested_min_level !== null);
+    const picked = data.rows.filter((r) => chosen.has(r.part_id) && r.differs);
     if (!picked.length) return;
     const replacing = picked.filter((r) => r.min_level > 0 || r.critical_level > 0).length;
     if (replacing) {
@@ -333,8 +333,12 @@ export async function render(root, params, query) {
               ? 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Optional columns Rate, Low Level and Critical Level update those settings too. Use it for opening stock.'
               : 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Needed columns: Part No. and Counted Qty. Leave out Rate. Low and critical levels in the file are left as they are: only the owner sets levels.',
             summary: (r) => `${r.adjusted} adjusted, ${r.unchanged} unchanged, ${r.settings_updated} settings updated`
-              + (r.levels_lowered ? `. Careful: ${plural(r.levels_lowered, 'part')} would get a lower low or critical level. Is the file older than your last level change?` : '')
               + (r.levels_ignored ? `. Levels in the file left as they are for ${plural(r.levels_ignored, 'part')} (only the owner sets levels)` : ''),
+            warning: (r, saved) => (r.levels_lowered
+              ? `${plural(r.levels_lowered, 'part')} ${saved ? 'got' : 'would get'} a lower low or critical level: `
+                + `${r.levels_lowered_parts.join(', ')}${r.levels_lowered > r.levels_lowered_parts.length ? ' and more' : ''}.`
+                + (saved ? '' : ' Is the file older than your last level change?')
+              : ''),
             onDone: () => notifyChanged('inventory'),
           }),
       }) : null,

@@ -41,7 +41,7 @@ def apply(body: ReorderApplyIn, audit: Audit = Depends(auditor), db: Session = D
         rows = {r["part"].id: r for r in reorder.compute(db)["rows"]}
         missing = [pid for pid in wanted if rows.get(pid, {}).get("suggested") is None]
         if missing:
-            which = "1 of these parts has" if len(missing) == 1 else f"{len(missing)} of these parts have"
+            which = "1 of these parts has" if len(missing) == 1 else f"{trail.indian(str(len(missing)))} of these parts have"
             raise Invalid(f"{which} no suggestion now (no delivery days, not in a planned set, inactive or not "
                           "found). The list has been loaded again: check it and try again.",
                           data={"reload": True})

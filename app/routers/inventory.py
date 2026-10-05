@@ -34,6 +34,16 @@ IMPORT_COLUMNS = {
 }
 
 
+def _floor_level_differs(raw, stored) -> bool:
+    """A level cell in Floor's count sheet: anything but empty or the stored level (another number, or text)."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return False
+    try:
+        return q4(number(raw, "Level")) != q4(stored)
+    except AppError:
+        return True
+
+
 def _row(db: Session, part_id: int) -> dict:
     part = db.execute(
         select(Part).where(Part.id == part_id).options(selectinload(Part.inventory)).execution_options(
@@ -183,7 +193,8 @@ async def import_stock_count(
     content = await file.read()
     rows = read_table(file.filename or "", content, IMPORT_COLUMNS, "part_no")
     adjusted = unchanged = settings_updated = 0
-    levels_ignored = levels_lowered = 0  # Floor: level columns left as they are; owner: a file that lowers a level
+    levels_ignored = 0  # Floor: rows whose level columns were left as they are
+    lowered_parts: list[str] = []  # owner: parts whose low or critical level the file lowers (often an old file)
     counted_changes: list[dict] = []
     settings_changes: list[dict] = []
     errors: list[dict] = []
@@ -203,22 +214,24 @@ async def import_stock_count(
                 raise Invalid(f"{part_no} isn't in Part Master")
             counted = number(rec.get("counted"), "Counted Qty")
             rate = number(rec.get("rate"), "Rate")
-            min_level = number(rec.get("min_level"), "Low Level")
-            critical_level = number(rec.get("critical_level"), "Critical Level")
             current = db.get(Inventory, part.id)
-            stored_levels = ((min_level, current.min_level if current else 0),
-                             (critical_level, current.critical_level if current else 0))
+            stored = {"min_level": current.min_level if current else 0,
+                      "critical_level": current.critical_level if current else 0}
+            ignored = lowered = False
             if user.role == FLOOR:
-                # Floor imports counted quantities only. Level columns are left as they are and counted in the
-                # answer: a count sheet exported before the owner changed levels (e.g. Suggested levels) must
-                # still import (reviewer, 6 Oct 2026). Any rate is refused.
-                if any(value is not None and q4(value) != q4(stored) for value, stored in stored_levels):
-                    levels_ignored += 1
+                # Floor imports counted quantities only. Level columns aren't even read as numbers: whatever
+                # they hold is left as it is and counted in the answer, so a count sheet exported before the
+                # owner changed levels (e.g. Suggested levels) still imports (reviewer, 6 Oct 2026).
+                # Any rate is refused.
                 if rate is not None:
                     raise Invalid(f"{part_no}: leave Rate empty. Floor imports counted quantities only")
+                ignored = any(_floor_level_differs(rec.get(f), stored[f]) for f in stored)
                 min_level = critical_level = None
-            elif any(value is not None and q4(value) < q4(stored) for value, stored in stored_levels):
-                levels_lowered += 1  # often an old file: the check step says so before anything is saved
+            else:
+                min_level = number(rec.get("min_level"), "Low Level")
+                critical_level = number(rec.get("critical_level"), "Critical Level")
+                lowered = any(value is not None and q4(value) < q4(stored[f])
+                              for f, value in (("min_level", min_level), ("critical_level", critical_level)))
             for label, value in (("Counted Qty", counted), ("Rate", rate), ("Low Level", min_level),
                                  ("Critical Level", critical_level)):
                 if value is not None and value < 0:
@@ -238,6 +251,11 @@ async def import_stock_count(
                     adjusted += 1
                 else:
                     unchanged += 1
+            # counted only for rows that passed every check above
+            if ignored:
+                levels_ignored += 1
+            if lowered:
+                lowered_parts.append(part.part_no)
         except AppError as exc:
             errors.append({"row": row_no, "message": exc.message})
     if dry_run or errors:
@@ -247,9 +265,11 @@ async def import_stock_count(
                   f"{settings_updated} settings updated. Reason: {reason}",
                   details={"file": file.filename, "reason": reason, "rows": len(rows), "adjusted": adjusted,
                            "unchanged": unchanged, "settings_updated": settings_updated, "changes": counted_changes,
-                           "settings_changes": settings_changes, "levels_left_as_they_are": levels_ignored})
+                           "settings_changes": settings_changes, "levels_left_as_they_are": levels_ignored,
+                           "levels_lowered": lowered_parts})
         db.commit()
     return import_result(
         dry_run=dry_run, total=len(rows), errors=errors, adjusted=adjusted, unchanged=unchanged,
-        settings_updated=settings_updated, levels_ignored=levels_ignored, levels_lowered=levels_lowered,
+        settings_updated=settings_updated, levels_ignored=levels_ignored, levels_lowered=len(lowered_parts),
+        levels_lowered_parts=lowered_parts[:20],
     )

@@ -10,20 +10,30 @@ from sqlalchemy.orm import Session
 
 from ..models import CustomField
 from .common import Conflict, Invalid, NotFound
+from .tabular import norm
 
 ENTITIES = {"part": "Part Master", "party": "Party Master", "item_line": "Item Master Data"}
 FIELD_TYPES = {"text": "Text", "number": "Number", "date": "Date"}
 
-# Built-in column labels per entity; a custom column can't reuse them.
+# Built-in column labels per entity; a custom column can't reuse them. Compared the way the imports match
+# headers (tabular.norm: no case, spaces or punctuation), so "Lead-time" is the same as "Lead time".
+# For parts this is every header the Part Master import reads (routers/parts.IMPORT_COLUMNS; a test keeps
+# the two in step): a custom column with one of those names would be read as the standard column.
 BUILT_IN_LABELS = {
     "part": {"part no", "part name", "description", "category", "unit", "status", "stock",
-             # source and delivery days (migration 0007), with every header the Part Master import reads for them
+             "part number", "part code", "code", "name", "item description", "component name", "desc", "uom",
+             "unit of measure",
+             # source and delivery days (migration 0007)
              "source", "delivery days", "delivery time (days)", "lead days", "lead time", "lead time (days)"},
     "party": {"party code", "party name", "party type", "contact person", "phone number", "phone", "email", "status"},
     "item_line": {
         "sr no", "part no", "component name", "material", "qty", "unit", "rate/nos", "rate", "cost", "remark", "status",
     },
 }
+
+
+def is_standard(entity: str, label: str) -> bool:
+    return norm(label) in {norm(standard) for standard in BUILT_IN_LABELS[entity]}
 
 
 def slugify(label: str) -> str:
@@ -50,8 +60,7 @@ def create_field(db: Session, *, entity: str, label: str, field_type: str) -> Cu
         raise Invalid("Column name is too long (80 characters max)")
     if field_type not in FIELD_TYPES:
         raise Invalid("Column type must be Text, Number or Date")
-    normalized = label.lower().replace(".", "").strip()
-    if normalized in BUILT_IN_LABELS[entity]:
+    if is_standard(entity, label):
         raise Conflict(f"'{label}' is already a standard column")
     existing = list_fields(db, entity)
     if any(f.label.lower() == label.lower() for f in existing):
@@ -88,7 +97,7 @@ def update_field(
         others = [f for f in list_fields(db, field.entity) if f.id != field.id]
         if any(f.label.lower() == label.lower() for f in others):
             raise Conflict(f"A column called '{label}' already exists")
-        if label.lower().replace(".", "") in BUILT_IN_LABELS[field.entity]:
+        if is_standard(field.entity, label):
             raise Conflict(f"'{label}' is already a standard column")
         field.label = label
     if active is not None:

@@ -512,6 +512,25 @@ async def main():
             await pg.keyboard.press("Escape")
             ok("Suggested levels: AL10001 critical 500, low 617 applied; 3 safety days suggest low 550")
 
+            # ---- An old count sheet would lower those levels: the owner is warned, naming the part
+            al_qty = inv("AL10001")["qty_on_hand"]
+            wb = openpyxl.Workbook()
+            wb.active.append(["Part No.", "Counted Qty", "Low Level", "Critical Level"])
+            wb.active.append(["AL10001", al_qty, 2, 1])
+            old_sheet = SCR / "old_count.xlsx"
+            wb.save(old_sheet)
+            await pg.click("button:has-text('Import stock count')")
+            await dialog_ready()
+            await dlg.locator("input[type=file]").set_input_files(str(old_sheet))
+            await dlg.locator("button:has-text('Check file')").click()
+            await dlg.locator(".strip.success", has_text="File looks good").wait_for()
+            await dlg.locator(".strip.warning", has_text="1 part would get a lower low or critical level: AL10001").wait_for()
+            await dlg.locator("button:has-text('Import')").click()
+            await pg.locator(".toast.warning", has_text="1 part got a lower low or critical level: AL10001").wait_for()
+            assert inv("AL10001")["min_level"] == 2 and inv("AL10001")["critical_level"] == 1
+            assert inv("AL10001")["qty_on_hand"] == al_qty
+            ok("stock-count import: a file that lowers AL10001's levels is flagged by name before and after saving")
+
             # ---- Users: the owner adds a floor user; they log in and must choose their own password
             await pg.click(".user-btn")
             await pg.click(".popmenu button:has-text('Users')")
@@ -556,6 +575,18 @@ async def main():
             assert "Rate" not in header and "Value" not in header, header
             assert "₹" not in await pg.locator("#view").inner_text()
             assert await pg.locator(".page-actions button:has-text('Suggested levels')").count() == 0  # owner only
+            # Floor's count sheet with a different low level: checked, the level is left as it is (and said so)
+            wb = openpyxl.Workbook()
+            wb.active.append(["Part No.", "Counted Qty", "Low Level"])
+            wb.active.append(["AL10001", inv("AL10001")["qty_on_hand"], 999])
+            floor_sheet = SCR / "floor_count.xlsx"
+            wb.save(floor_sheet)
+            await pg.click("button:has-text('Import stock count')")
+            await dialog_ready()
+            await dlg.locator("input[type=file]").set_input_files(str(floor_sheet))
+            await dlg.locator("button:has-text('Check file')").click()
+            await dlg.locator(".strip.success", has_text="Levels in the file left as they are for 1 part").wait_for()
+            await pg.keyboard.press("Escape")
             await pg.click(".page-actions button:has-text('Stock In')")
             await dialog_ready()
             assert await dlg.get_by_label("Rate per unit").count() == 0
@@ -573,7 +604,8 @@ async def main():
             assert await pg.locator(".popmenu button:has-text('Users')").count() == 0  # owner-only entry hidden
             await pg.click(".popmenu button:has-text('Log out')")
             await pg.locator(".login-card").wait_for()
-            ok("Floor sees no ₹ anywhere, no Sales or New menu, no rate on Stock In, no Sets or Create Part; logs out")
+            ok("Floor sees no ₹ anywhere, no Sales or New menu, no rate on Stock In, no Sets, Create Part or Suggested "
+               "levels; a count sheet's level column is left as it is; logs out")
 
             # ---- Accounts and Viewer: every screen in their menu opens without a refused request
             async def first_login(username, temporary, own):

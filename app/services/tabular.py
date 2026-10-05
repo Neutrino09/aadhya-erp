@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from datetime import date, datetime
 from typing import Any, Iterable, Optional
@@ -115,11 +116,15 @@ def number(value: Any, label: str) -> Optional[float]:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
-    try:
-        return float(str(value).replace(",", "").replace("₹", "").strip())
-    except ValueError as exc:
-        raise Invalid(f"{label} must be a number (got '{value}')") from exc
+        result = float(value)
+    else:
+        try:
+            result = float(str(value).replace(",", "").replace("₹", "").strip())
+        except ValueError as exc:
+            raise Invalid(f"{label} must be a number (got '{value}')") from exc
+    if not math.isfinite(result):  # "nan", "inf": Python reads them as numbers, they aren't quantities
+        raise Invalid(f"{label} must be a number (got '{value}')")
+    return result
 
 
 HEADER_FILL = PatternFill("solid", fgColor="1D2D3E")

@@ -109,11 +109,11 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 
 ## 6 Oct 2026 (review of suggested stock levels; technical choices by Claude Code)
 - The column is called "Source" everywhere (screens, Excel files, messages, audit trail). Its values: Ace, Indore, Madhya Pradesh, Bangalore, Outside.
-- "Source", "Delivery days" and the other headers the Part Master import reads for them are standard column names: no custom column can use them. "Vendor" is not read as Source; it is kept for a real vendor list later (option C).
+- Every header the Part Master import reads (including "Source", "Delivery days", "Lead time", "Code", "Name", "UOM") is a standard column name: no custom part column can use it. Names are compared the way the import matches headers, so "Lead-time" or "Source:" count as the same. "Vendor" is not read as Source; it is kept for a real vendor list later (option C).
 - Viewer also sees a part's source and delivery days (not money), like Floor.
 - Floor does not get a set's "Sets a month" (the monthly plan) until Aadish decides: the answer is built without it (OPEN_QUESTIONS.md).
-- Floor's stock-count import leaves level columns as they are, and says so, instead of refusing the row (until now a changed level was refused). A count sheet exported before the owner changed levels then still imports. Floor still can't change levels or rates; a rate in Floor's file is still refused.
-- The owner's stock-count import says before saving when the file would lower a low or critical level, which usually means an old file.
+- Floor's stock-count import leaves level columns as they are, and says so, instead of refusing the row (until now a changed level was refused). Floor's level cells aren't even read as numbers. A count sheet exported before the owner changed levels then still imports. Floor still can't change levels or rates; a rate in Floor's file is still refused.
+- The owner's stock-count import says before saving, in a separate warning that names the parts, when the file would lower a low or critical level, which usually means an old file. Raising a level is not flagged.
 - Using suggested levels asks first when a chosen part already has levels. The levels are worked out again at that moment: if the plan or a delivery time changed meanwhile, the new numbers are used and shown.
 - An item that can't be produced (inactive, or its part inactive) adds nothing to the suggestions, even inside a planned set.
 

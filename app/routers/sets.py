@@ -53,7 +53,7 @@ def create_set(body: SetIn, audit: Audit = Depends(auditor), db: Session = Depen
               details={"code": item_set.code, "name": item_set.name, "lines": contents,
                        "monthly_plan": item_set.monthly_plan})
     db.commit()
-    return set_out(sets.load(db, item_set.id))
+    return set_out(sets.load(db, item_set.id), with_plan=True)  # Owner and Accounts only (MASTER_WRITE)
 
 
 @router.put("/{set_id}", dependencies=[Depends(MASTER_WRITE)])
@@ -70,7 +70,7 @@ def update_set(set_id: int, body: SetIn, audit: Audit = Depends(auditor), db: Se
     audit.log(db, "set.update", f"Edited set {item_set.code}: {trail.changed_text(diff, SET_LABELS)}",
               entity_id=item_set.id, details={"changed": diff})
     db.commit()
-    return set_out(sets.load(db, item_set.id), used=sets.is_used(db, set_id))
+    return set_out(sets.load(db, item_set.id), used=sets.is_used(db, set_id), with_plan=True)
 
 
 @router.post("/{set_id}/status", dependencies=[Depends(MASTER_WRITE)])
@@ -81,7 +81,7 @@ def set_status(set_id: int, body: StatusIn, audit: Audit = Depends(auditor), db:
     audit.log(db, "set.status", f"Set {item_set.code}: {old} -> {body.status}", entity_id=item_set.id,
               details={"status": [old, body.status]})
     db.commit()
-    return set_out(sets.load(db, set_id), used=sets.is_used(db, set_id))
+    return set_out(sets.load(db, set_id), used=sets.is_used(db, set_id), with_plan=True)
 
 
 @router.delete("/{set_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])

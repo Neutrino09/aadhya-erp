@@ -5,9 +5,10 @@ import { button, h, strip } from './dom.js';
 import { toast } from './toast.js';
 
 /**
- * openImportDialog({ title, endpoint, help, options: [{ key, label, value }], summary(result) -> string, onDone })
+ * openImportDialog({ title, endpoint, help, options: [{ key, label, value }], summary(result) -> string,
+ *                    warning(result, saved) -> string (optional, shown apart from the summary), onDone })
  */
-export function openImportDialog({ title, endpoint, help, options = [], summary, onDone }) {
+export function openImportDialog({ title, endpoint, help, options = [], summary, warning, onDone }) {
   const file = h('input', { type: 'file', accept: '.xlsx,.xlsm,.csv', class: 'input', style: { paddingTop: '5px' } });
   const opts = options.map((o) => {
     const box = h('input', { type: 'checkbox', checked: o.value || false });
@@ -69,13 +70,17 @@ export function openImportDialog({ title, endpoint, help, options = [], summary,
         importBtn.hidden = true;
       } else if (dryRun) {
         checked = res;
-        result.replaceChildren(strip('success', `File looks good: ${summary(res)}. Nothing is saved until you import.`));
+        const warn = warning ? warning(res, false) : '';
+        result.replaceChildren(...[strip('success', `File looks good: ${summary(res)}. Nothing is saved until you import.`),
+          warn ? strip('warning', warn) : null].filter(Boolean));
         importBtn.hidden = false;
         checkBtn.hidden = true;
         importBtn.focus();
       } else {
         dlg.close();
         toast(`Imported: ${summary(res)}`);
+        const warn = warning ? warning(res, true) : '';
+        if (warn) toast(warn, { type: 'warning', timeout: 10000 });
         if (onDone) onDone(res);
       }
     } catch (err) {

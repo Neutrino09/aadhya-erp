@@ -177,8 +177,8 @@ def production_out(order: ProductionOrder, *, with_lines: bool = False) -> dict[
     return data
 
 
-def set_out(item_set: ItemSet, *, used: bool = False, with_plan: bool = True) -> dict[str, Any]:
-    """`with_plan` False: without the monthly plan (Floor; permissions.sees_plan)."""
+def set_out(item_set: ItemSet, *, with_plan: bool, used: bool = False) -> dict[str, Any]:
+    """`with_plan`: with the monthly plan. Required, so a new route has to decide (permissions.sees_plan)."""
     data = {
         "id": item_set.id,
         "code": item_set.code,

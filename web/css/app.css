@@ -461,6 +461,8 @@ table.data .cell-sub.temp-note { color: var(--accent-hover); font-weight: 600; }
 .toast svg { width: 16px; height: 16px; flex: none; }
 .toast.success svg { color: #6fdc6f; }
 .toast.error { background: #7d1b1b; }
+.toast.warning { background: #6b4a00; }
+.toast.warning svg { color: #ffd166; }
 .toast button { border: 0; background: none; color: #9fd0ff; font-weight: 600; cursor: pointer; padding: 0 0 0 6px; }
 
 /* ---------- Popover menu (row actions) ---------- */

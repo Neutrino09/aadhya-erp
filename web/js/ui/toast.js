@@ -10,7 +10,7 @@ export function toast(message, { type = 'success', action, timeout = 3800 } = {}
   const el = h(
     'div',
     { class: `toast ${type}` },
-    icon(type === 'error' ? 'alert' : 'checkCircle'),
+    icon(type === 'error' || type === 'warning' ? 'alert' : 'checkCircle'),
     h('span', { text: message }),
     action ? h('button', { type: 'button', text: action.label, onclick: () => { action.onClick(); el.remove(); } }) : null,
   );

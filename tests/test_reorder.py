@@ -773,6 +773,17 @@ def test_a_part_column_the_import_would_read_as_source_or_delivery_days_is_refus
     assert accepted == [], "custom part columns the import reads as Source / Delivery days: " + "; ".join(accepted)
 
 
+def test_every_part_master_import_header_is_a_standard_column_name():
+    """A custom part column named like a header the Part Master import reads would be read as that standard
+    column, so every such header (loosely: case, spaces and punctuation don't count) is a standard name."""
+    from app.routers.parts import IMPORT_COLUMNS
+    from app.services.fields import is_standard
+
+    missing = [alias for aliases in IMPORT_COLUMNS.values() for alias in aliases if not is_standard("part", alias)]
+    assert missing == []
+    assert not is_standard("part", "Drawing No.") and not is_standard("part", "Vendor")
+
+
 def test_vendor_and_comes_from_are_no_longer_read_by_the_part_master_import(client):
     """'Vendor' is kept for a real vendor list later (option C); 'Comes from' was the screens' old name.
     A file with only Part No. and one of them changes nothing and has no error (not even for 'Mumbai')."""

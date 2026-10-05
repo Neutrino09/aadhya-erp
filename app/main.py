@@ -195,7 +195,7 @@ def _n(number: str) -> str:
 _MESSAGES = [
     (re.compile(r"^Field required$"), "is required"),
     (re.compile(r"^String should have at least 1 character"), "is required"),
-    (re.compile(r"^String should have at most (\d+) characters?"), r"is too long (max \1 characters)"),
+    (re.compile(r"^String should have at most (\d+) characters?"), lambda m: f"is too long (max {_n(m[1])} characters)"),
     (re.compile(r"^Input should be greater than 0$"), "must be greater than 0"),
     (re.compile(r"^Input should be greater than or equal to 0$"), "can't be negative"),
     (re.compile(r"^Input should be greater than or equal to (\S+)$"), lambda m: f"can't be less than {_n(m[1])}"),
@@ -205,6 +205,8 @@ _MESSAGES = [
     (re.compile(r"^List should have at least 1 item.*"), "needs at least one entry"),
     (re.compile(r"^List should have at most (\d+) items?.*"), lambda m: f"can't have more than {_n(m[1])} entries"),
     (re.compile(r"^Input should be a valid number.*"), "must be a number"),
+    (re.compile(r"^Input should be a finite number.*"), "must be a number"),  # NaN, Infinity
+    (re.compile(r"^Input should be a valid list.*"), "must be a list"),
     (re.compile(r"^Input should be a valid integer.*"), "must be a whole number"),
     (re.compile(r"^Input should be a valid date.*"), "must be a date"),
     (re.compile(r"^Value error, "), ""),

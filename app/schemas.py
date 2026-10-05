@@ -186,7 +186,7 @@ FIELD_LABELS = {
     "code": "Set code",
     "name": "Set name",
     "count": "Number of sets",
-    "lines": "Items",
+    "lines": "Item list",
     "part_no": "Part No.",
     "part_name": "Part Name",
     "description": "Description",
