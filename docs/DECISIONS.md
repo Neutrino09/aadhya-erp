@@ -116,4 +116,4 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - The owner's stock-count import says before saving, in a separate warning that names the parts, when the file would lower a low or critical level, which usually means an old file. Raising a level is not flagged.
 - Using suggested levels asks first when a chosen part already has levels. The levels are worked out again at that moment: if the plan or a delivery time changed meanwhile, the new numbers are used and shown.
 - An item that can't be produced (inactive, or its part inactive) adds nothing to the suggestions, even inside a planned set.
-
+- Floor seeing "Sets a month": Aadish doesn't mind either way (6 Oct 2026), so it stays hidden from Floor as built.

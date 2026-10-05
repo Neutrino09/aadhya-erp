@@ -34,5 +34,4 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 
 ## Vendor and delivery-time sheet (6 Oct 2026, "T2 hatrck Child Part ,BOM+.xlsx", dated 27 Sep 2026)
 All 47 parts match the app's T2 parts. Codes: ACE (local), IN (Indore, local), OV-MP (outside, Madhya Pradesh), OV (outside), OV-BLR (1 part). Decided 6 Oct 2026: option B (see DECISIONS.md).
-- Should floor staff see a set's "Sets a month" (the monthly plan, close to FML's volume)? Hidden from Floor until answered. Note (reviewer, 6 Oct 2026): once suggested levels are applied, Floor can work the plan out from what it already sees (critical level, delivery days, quantity per hatrack: 600 / 30 days / 2 = 300 sets a month), so hiding the number alone doesn't keep the volume from Floor.
 
