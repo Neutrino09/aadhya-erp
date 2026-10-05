@@ -51,7 +51,7 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
 
 ## Phase 1 progress
 - Task 1 (3 Oct 2026), user accounts: done. The tester and four reviewer passes found no blockers left; 162 tests pass on PostgreSQL, 152 on SQLite, and the browser check passes 23 of 23. Each person has their own login (migration 0003: users, user_sessions, login_attempts). The owner manages users in the app (user menu → Users). The first owner comes from `python -m app.create_owner`. Every /api/ route needs a login. The roles are stored but not yet enforced, except that only the owner manages users.
-- The Mac app (database aadhya_p0) is on migration 0003 and has no users yet. Create the owner with `.venv/bin/python -m app.create_owner --username amitjain --name "Aadish Jain"`.
+- The Mac app (database aadhya_p0, migration 0006) has its owner login `amitjain` (created by Aadish on 5 Oct 2026). A lost password: `.venv/bin/python -m app.create_owner --username amitjain --reset`.
 - Task 2 (3 Oct 2026), the four roles: built, waiting for the tester's and reviewer's reports.
   - Every /api/ route names who may use it (app/permissions.py). tests/test_roles.py holds the full who-may-do-what table and checks it against the code and over HTTP.
   - Floor and Viewer get every answer filtered of money, sales and customer fields.
