@@ -28,10 +28,11 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 - Four flagged rates and units: ABS10003 rate 3.07 (looks like kg), AM10303 rate 0, AP10003 Lens Cover unit, WF10001/WF10002 fabric unit.
 - Opening stock count for every part, and low and critical levels.
 - FML's daily minimum: 12 sets or 12 hatracks?
-- Outside-vendor parts list (vendor, city, lead time, unit and pack, minimum order, order frequency, current stock) and the monthly volume.
+- Outside-vendor parts list: vendor names, unit and pack, minimum order, order frequency (option C, later). Source, delivery days and the monthly volume (300 T2 sets) were answered on 6 Oct 2026.
 - The five questions in the plan doc "Aadhya Stores: plan for T2, T3 and Urbania": same-day logging, current counts, material taken without a production entry, the 10 most critical parts, who enters on which device.
 - Real part numbers for the 11 TMP- parts (not urgent).
 
 ## Vendor and delivery-time sheet (6 Oct 2026, "T2 hatrck Child Part ,BOM+.xlsx", dated 27 Sep 2026)
 All 47 parts match the app's T2 parts. Codes: ACE (local), IN (Indore, local), OV-MP (outside, Madhya Pradesh), OV (outside), OV-BLR (1 part). Decided 6 Oct 2026: option B (see DECISIONS.md).
+- Should floor staff see a set's "Sets a month" (the monthly plan, close to FML's volume)? Hidden from Floor until answered.
 

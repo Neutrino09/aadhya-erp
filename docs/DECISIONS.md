@@ -90,7 +90,8 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 ## 6 Oct 2026 (answers from Aadish)
 - Database passwords stay as they are for now, even though they were typed in the chat; Aadish will clear the chat log himself. deploy/fill-app-spec.sh is there for when they are changed.
 - In the vendor sheet, "1.0" as the delivery time for Plates 01 to 03 (AM10304, AM10001, AM10002) means 1 day.
-- "15-20" without a unit (air vent AP10002, lens cover AP10003) means 15 to 20 days.- ACE and IN (Indore) parts: delivery time 1 day.
+- "15-20" without a unit (air vent AP10002, lens cover AP10003) means 15 to 20 days.
+- ACE and IN (Indore) parts: delivery time 1 day.
 - OV-BLR means Bangalore. WF10002 (AC duct cover fabric) comes from the same Bangalore supplier as WF10001 (top carpet), 15 to 20 days.
 - Floor may see a part's source and delivery time (it is not money).
 - T2 volume: about 250-300 sets (LH + RH); the period is still to be confirmed (OPEN_QUESTIONS.md).
@@ -105,4 +106,14 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Critical = daily use x delivery days (below it, stock runs out before an order arrives). Low = daily use x (delivery days + safety days). Safety days: 7 to start (Aadish), changed by the owner on the Suggested levels screen. Suggestions are rounded up to whole units.
 - The app only suggests; the owner applies them per part or all at once, and the server works them out again when applying. A level set by hand never changes without the owner.
 - Only the owner sees the Suggested levels screen, as only the owner sets levels.
+
+## 6 Oct 2026 (review of suggested stock levels; technical choices by Claude Code)
+- The column is called "Source" everywhere (screens, Excel files, messages, audit trail). Its values: Ace, Indore, Madhya Pradesh, Bangalore, Outside.
+- "Source", "Delivery days" and the other headers the Part Master import reads for them are standard column names: no custom column can use them. "Vendor" is not read as Source; it is kept for a real vendor list later (option C).
+- Viewer also sees a part's source and delivery days (not money), like Floor.
+- Floor does not get a set's "Sets a month" (the monthly plan) until Aadish decides: the answer is built without it (OPEN_QUESTIONS.md).
+- Floor's stock-count import leaves level columns as they are, and says so, instead of refusing the row (until now a changed level was refused). A count sheet exported before the owner changed levels then still imports. Floor still can't change levels or rates; a rate in Floor's file is still refused.
+- The owner's stock-count import says before saving when the file would lower a low or critical level, which usually means an old file.
+- Using suggested levels asks first when a chosen part already has levels. The levels are worked out again at that moment: if the plan or a delivery time changed meanwhile, the new numbers are used and shown.
+- An item that can't be produced (inactive, or its part inactive) adds nothing to the suggestions, even inside a planned set.
 

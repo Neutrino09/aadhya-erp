@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from ..permissions import MASTER_READ, MASTER_WRITE, PRODUCTION
+from ..permissions import MASTER_READ, MASTER_WRITE, PRODUCTION, CurrentUser, current_user, sees_plan
 from .. import audit as trail
 from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
@@ -33,15 +33,15 @@ def _contents(db: Session, set_id: int) -> str:
 
 
 @router.get("", dependencies=[Depends(MASTER_READ)])
-def list_sets(db: Session = Depends(get_db)):
+def list_sets(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     used = sets.used_set_ids(db)
-    result = [set_out(s, used=s.id in used) for s in sets.list_all(db)]
+    result = [set_out(s, used=s.id in used, with_plan=sees_plan(user)) for s in sets.list_all(db)]
     return sorted(result, key=lambda s: (s["status"] != ACTIVE, s["code"].upper()))
 
 
 @router.get("/{set_id}", dependencies=[Depends(MASTER_READ)])
-def get_set(set_id: int, db: Session = Depends(get_db)):
-    return set_out(sets.load(db, set_id), used=sets.is_used(db, set_id))
+def get_set(set_id: int, user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+    return set_out(sets.load(db, set_id), used=sets.is_used(db, set_id), with_plan=sees_plan(user))
 
 
 @router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])

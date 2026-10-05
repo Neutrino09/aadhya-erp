@@ -28,7 +28,7 @@ IMPORT_COLUMNS = {
     "category": ["Category"],
     "unit": ["Unit", "UOM", "Unit of Measure"],
     "status": ["Status"],
-    "source": ["Source", "Vendor", "Comes from"],
+    "source": ["Source"],  # "Vendor" is left for a real vendor list later (option C)
     "lead_days": ["Delivery days", "Delivery time (days)", "Lead days", "Lead time", "Lead time (days)"],
 }
 LABELS = {"part_name": "Part Name", "unit": "Unit", "category": "Category"}

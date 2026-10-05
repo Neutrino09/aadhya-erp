@@ -589,11 +589,16 @@ def test_floor_import_answer_has_no_money_and_a_rate_column_changes_nothing(peop
     part_no = next(r for r in owner.get("/api/inventory").json() if r["part_id"] == busy_factory["part_id"])["part_no"]
     before, ledger = _stock(owner), len(_ledger(owner))
     stored = next(r for r in owner.get("/api/inventory").json() if r["part_id"] == busy_factory["part_id"])
-    for sheet in (_count_sheet([(part_no, 7, 0, None, None)]),
-                  _count_sheet([(part_no, 7, None, stored["min_level"] + 5, None)]),
+    r = f.post("/api/inventory/import?dry_run=false", files={"file": ("count.xlsx", _count_sheet([(part_no, 7, 0, None, None)]))})
+    assert r.status_code == 200 and r.json()["error_count"] == 1, r.text  # any rate: refused, nothing saved
+    _no_money(F, "import answer", r)
+    # Level columns that differ (a sheet exported before the owner changed levels) are left as they are and
+    # counted in the answer, instead of refusing the row (reviewer, 6 Oct 2026). Floor still can't change levels.
+    for sheet in (_count_sheet([(part_no, None, None, stored["min_level"] + 5, None)]),
                   _count_sheet([(part_no, None, None, None, stored["critical_level"] + 1)])):
         r = f.post("/api/inventory/import?dry_run=false", files={"file": ("count.xlsx", sheet)})
-        assert r.status_code == 200 and r.json()["error_count"] == 1, r.text
+        assert r.status_code == 200 and r.json()["error_count"] == 0 and r.json()["levels_ignored"] == 1, r.text
+        assert r.json()["settings_updated"] == 0
         _no_money(F, "import answer", r)
     assert _stock(owner) == before and len(_ledger(owner)) == ledger
     # an empty Rate column in Floor's sheet is fine

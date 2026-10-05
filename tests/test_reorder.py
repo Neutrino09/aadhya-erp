@@ -294,7 +294,7 @@ def test_apply_refuses_the_whole_request_if_any_part_has_no_suggestion(client):
     for ids in ([al, wf], [al, unplanned]):
         r = client.post("/api/reorder/apply", json={"part_ids": ids})
         assert r.status_code == 422, r.text
-        assert "have no suggestion" in r.json()["detail"]
+        assert "no suggestion" in r.json()["detail"]
     # an inactive part has no suggestion either
     _lead(client, "WF10001", 1)
     p = _part(client, "WF10001")

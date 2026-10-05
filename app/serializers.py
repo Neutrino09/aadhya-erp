@@ -177,8 +177,9 @@ def production_out(order: ProductionOrder, *, with_lines: bool = False) -> dict[
     return data
 
 
-def set_out(item_set: ItemSet, *, used: bool = False) -> dict[str, Any]:
-    return {
+def set_out(item_set: ItemSet, *, used: bool = False, with_plan: bool = True) -> dict[str, Any]:
+    """`with_plan` False: without the monthly plan (Floor; permissions.sees_plan)."""
+    data = {
         "id": item_set.id,
         "code": item_set.code,
         "name": item_set.name,
@@ -200,6 +201,9 @@ def set_out(item_set: ItemSet, *, used: bool = False) -> dict[str, Any]:
         "created_at": _ts(item_set.created_at),
         "updated_at": _ts(item_set.updated_at),
     }
+    if not with_plan:
+        del data["monthly_plan"]
+    return data
 
 
 def sale_out(sale: Sale) -> dict[str, Any]:

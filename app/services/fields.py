@@ -16,7 +16,9 @@ FIELD_TYPES = {"text": "Text", "number": "Number", "date": "Date"}
 
 # Built-in column labels per entity; a custom column can't reuse them.
 BUILT_IN_LABELS = {
-    "part": {"part no", "part name", "description", "category", "unit", "status", "stock"},
+    "part": {"part no", "part name", "description", "category", "unit", "status", "stock",
+             # source and delivery days (migration 0007), with every header the Part Master import reads for them
+             "source", "delivery days", "delivery time (days)", "lead days", "lead time", "lead time (days)"},
     "party": {"party code", "party name", "party type", "contact person", "phone number", "phone", "email", "status"},
     "item_line": {
         "sr no", "part no", "component name", "material", "qty", "unit", "rate/nos", "rate", "cost", "remark", "status",

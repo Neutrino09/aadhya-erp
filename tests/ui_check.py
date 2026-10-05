@@ -461,7 +461,7 @@ async def main():
             await pg.wait_for_timeout(500)
             await pg.locator("tr", has_text="AL10001").get_by_title("Edit", exact=True).click()
             await dialog_ready()
-            await dlg.get_by_label("Comes from").select_option("Outside")
+            await dlg.get_by_label("Source").select_option("Outside")
             await dlg.get_by_label("Delivery days").fill("1.5")
             await dlg.locator(".dialog-foot .btn.primary").click()
             await dlg.locator(".field-error:visible", has_text="whole days").wait_for()
@@ -471,11 +471,11 @@ async def main():
             row = pg.locator("table.data tbody tr", has_text="AL10001")
             await row.locator("td", has_text="Outside").wait_for()
             await search.fill("")
-            await pg.get_by_label("Comes from").select_option("Outside")
+            await pg.get_by_label("Source").select_option("Outside")
             await pg.wait_for_timeout(300)
             assert await pg.locator("table.data tbody tr").count() == 1
-            await pg.get_by_label("Comes from").select_option("")
-            ok("Part Master: AL10001 set to Outside, 30 delivery days (1.5 refused); the 'Comes from' filter finds it")
+            await pg.get_by_label("Source").select_option("")
+            ok("Part Master: AL10001 set to Outside, 30 delivery days (1.5 refused); the Source filter finds it")
 
             await goto("production")
             await pg.click(".page-actions button:has-text('Sets')")
@@ -501,6 +501,8 @@ async def main():
             assert await sug.locator(".strip.warning", has_text="no delivery days").count() == 1
             assert await al_row.get_by_label("Use the suggestion for AL10001").is_checked()
             await sug.locator("button:has-text('Use suggested levels for 1 part')").click()
+            replace = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="Replace the levels of 1 part?"))
+            await replace.locator(".btn.primary").click()  # AL10001 had levels from the stock-count import above
             await toast("Levels updated for 1 part")
             assert inv("AL10001")["min_level"] == 617 and inv("AL10001")["critical_level"] == 500
             await sug.get_by_label("Safety days").fill("3")

@@ -25,6 +25,7 @@ from .routers import audit as audit_routes
 from .routers import auth as auth_routes
 from .routers import inventory, items, meta, parties, parts, production, reorder, sales, sets
 from .schemas import FIELD_LABELS
+from .audit import indian
 from .services.common import AppError
 
 log = logging.getLogger("aadhya")
@@ -186,17 +187,23 @@ async def database_unavailable_handler(_request: Request, exc: Exception):
     )
 
 
+def _n(number: str) -> str:
+    """A limit in a message: whole numbers in Indian format (10,00,000), anything else as it is."""
+    return indian(number) if number.isdigit() else number
+
+
 _MESSAGES = [
     (re.compile(r"^Field required$"), "is required"),
     (re.compile(r"^String should have at least 1 character"), "is required"),
     (re.compile(r"^String should have at most (\d+) characters?"), r"is too long (max \1 characters)"),
     (re.compile(r"^Input should be greater than 0$"), "must be greater than 0"),
     (re.compile(r"^Input should be greater than or equal to 0$"), "can't be negative"),
-    (re.compile(r"^Input should be greater than or equal to (\S+)$"), r"can't be less than \1"),
-    (re.compile(r"^Input should be less than or equal to (\S+)$"), r"can't be more than \1"),
-    (re.compile(r"^Input should be greater than (\S+)$"), r"must be more than \1"),
-    (re.compile(r"^Input should be less than (\S+)$"), r"must be less than \1"),
-    (re.compile(r"^List should have at least 1 item.*"), "needs at least one"),
+    (re.compile(r"^Input should be greater than or equal to (\S+)$"), lambda m: f"can't be less than {_n(m[1])}"),
+    (re.compile(r"^Input should be less than or equal to (\S+)$"), lambda m: f"can't be more than {_n(m[1])}"),
+    (re.compile(r"^Input should be greater than (\S+)$"), lambda m: f"must be more than {_n(m[1])}"),
+    (re.compile(r"^Input should be less than (\S+)$"), lambda m: f"must be less than {_n(m[1])}"),
+    (re.compile(r"^List should have at least 1 item.*"), "needs at least one entry"),
+    (re.compile(r"^List should have at most (\d+) items?.*"), lambda m: f"can't have more than {_n(m[1])} entries"),
     (re.compile(r"^Input should be a valid number.*"), "must be a number"),
     (re.compile(r"^Input should be a valid integer.*"), "must be a whole number"),
     (re.compile(r"^Input should be a valid date.*"), "must be a date"),
@@ -215,7 +222,8 @@ def _friendly(msg: str) -> str:
 async def validation_handler(_request: Request, exc: RequestValidationError):
     errors = []
     for err in exc.errors():
-        loc = [str(p) for p in err.get("loc", []) if p not in ("body", "query", "path")]
+        # the field's own name, not a position in a list ("part_ids", not "0" for part_ids[0])
+        loc = [str(p) for p in err.get("loc", []) if p not in ("body", "query", "path") and not isinstance(p, int)]
         field = FIELD_LABELS.get(loc[-1], loc[-1].replace("_", " ").capitalize()) if loc else ""
         message = _friendly(err.get("msg", "Invalid value"))
         errors.append(f"{field} {message}".strip() if field else message)

@@ -1,7 +1,7 @@
 // Module → Inventory: stock on hand, stock in, adjustments, levels and the stock ledger.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
-import { openDialog } from '../ui/dialog.js';
+import { confirmDialog, openDialog } from '../ui/dialog.js';
 import { button, emptyState, h, iconButton, isTempCode, stockChip, strip, tempNote } from '../ui/dom.js';
 import { buildForm } from '../ui/form.js';
 import { date, dateTime, money, num, plural, signed, todayIso } from '../ui/format.js';
@@ -173,7 +173,7 @@ async function openSuggestedLevels() {
         onChange: (e) => { if (e.target.checked) chosen.add(r.part_id); else chosen.delete(r.part_id); refreshButton(); },
       }) },
       { key: 'part_no', label: 'Part', render: (r) => h('div', {}, h('div', { class: 'cell-main nowrap', text: r.part_no }), h('div', { class: 'cell-sub', text: r.part_name })) },
-      { key: 'source', label: 'Comes from', render: (r) => r.source || '—' },
+      { key: 'source', label: 'Source', render: (r) => r.source || '—' },
       { key: 'lead_days', label: 'Delivery days', align: 'num', sortValue: (r) => r.lead_days ?? -1,
         render: (r) => (r.lead_days === null ? h('span', { class: 'muted', text: 'not set' }) : String(r.lead_days)) },
       { key: 'per_day', label: 'Use a day', align: 'num', render: (r) => `${num(r.per_day)} ${r.unit}` },
@@ -221,8 +221,10 @@ async function openSuggestedLevels() {
     const days = Number(safety.value);
     if (!Number.isInteger(days) || days < 0 || days > 365) return msg.replaceChildren(strip('error', 'Safety days must be a whole number from 0 to 365.'));
     try {
+      const differed = new Set(data.rows.filter((r) => r.differs).map((r) => r.part_id));
       const next = await api.put('/api/reorder/settings', { safety_days: days });
-      next.rows.filter((r) => r.differs).forEach((r) => chosen.add(r.part_id));
+      // rows that now differ for the first time are ticked; a row the owner unticked stays unticked
+      next.rows.filter((r) => r.differs && !differed.has(r.part_id)).forEach((r) => chosen.add(r.part_id));
       show(next);
       toast(`Safety days set to ${days}`);
     } catch (err) {
@@ -232,17 +234,30 @@ async function openSuggestedLevels() {
 
   async function apply() {
     msg.replaceChildren();
-    const ids = [...chosen];
-    if (!ids.length) return;
+    const picked = data.rows.filter((r) => chosen.has(r.part_id) && r.suggested_min_level !== null);
+    if (!picked.length) return;
+    const replacing = picked.filter((r) => r.min_level > 0 || r.critical_level > 0).length;
+    if (replacing) {
+      const ok = await confirmDialog({
+        title: `Replace the levels of ${plural(replacing, 'part')}?`,
+        message: `${plural(replacing, 'part')} already ${replacing === 1 ? 'has' : 'have'} a low or critical level, `
+          + `set by hand or applied before. The suggestion replaces ${replacing === 1 ? 'it' : 'them'}.`,
+        confirmLabel: 'Replace',
+      });
+      if (!ok) return;
+    }
     dlg.setBusy(true);
     try {
-      const next = await api.post('/api/reorder/apply', { part_ids: ids });
+      const next = await api.post('/api/reorder/apply', { part_ids: picked.map((r) => r.part_id) });
       chosen.clear();
       show(next);
-      toast(next.applied ? `Levels updated for ${next.applied} ${next.applied === 1 ? 'part' : 'parts'}` : 'Those levels were already set');
+      toast(next.applied ? `Levels updated for ${plural(next.applied, 'part')}` : 'Those levels were already set');
       notifyChanged('inventory');
     } catch (err) {
       msg.replaceChildren(strip('error', err.message));
+      if (err.data?.reload) {  // something changed meanwhile: show the list as it is now
+        try { show(await api.get('/api/reorder')); } catch { /* the message above is enough */ }
+      }
     } finally {
       dlg.setBusy(false);
       refreshButton();
@@ -316,8 +331,10 @@ export async function render(root, params, query) {
             endpoint: '/api/inventory/import',
             help: can.levels()
               ? 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Optional columns Rate, Low Level and Critical Level update those settings too. Use it for opening stock.'
-              : 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Needed columns: Part No. and Counted Qty. Leave out Rate and level columns.',
-            summary: (r) => `${r.adjusted} adjusted, ${r.unchanged} unchanged, ${r.settings_updated} settings updated`,
+              : 'Sets on-hand stock to the counted quantity for each Part No. (the difference is posted as an adjustment). Needed columns: Part No. and Counted Qty. Leave out Rate. Low and critical levels in the file are left as they are: only the owner sets levels.',
+            summary: (r) => `${r.adjusted} adjusted, ${r.unchanged} unchanged, ${r.settings_updated} settings updated`
+              + (r.levels_lowered ? `. Careful: ${plural(r.levels_lowered, 'part')} would get a lower low or critical level. Is the file older than your last level change?` : '')
+              + (r.levels_ignored ? `. Levels in the file left as they are for ${plural(r.levels_ignored, 'part')} (only the owner sets levels)` : ''),
             onDone: () => notifyChanged('inventory'),
           }),
       }) : null,

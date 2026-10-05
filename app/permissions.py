@@ -100,6 +100,15 @@ def sees_money(user: CurrentUser) -> bool:
     return user.role in MONEY_ROLES
 
 
+# The monthly plan (sets a month) is close to the customer's volume. Floor doesn't get it until Aadish
+# decides (docs/OPEN_QUESTIONS.md, 6 Oct 2026): the answer is built without it, not filtered afterwards.
+PLAN_ROLES = frozenset({OWNER, ACCOUNTS})
+
+
+def sees_plan(user: CurrentUser) -> bool:
+    return user.role in PLAN_ROLES
+
+
 # Fields that are money, sales or customers. Removed from every answer to Floor and Viewer.
 HIDDEN_KEYS = frozenset({
     "rate", "value", "cost", "total_cost", "amount",

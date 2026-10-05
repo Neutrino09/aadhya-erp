@@ -23,7 +23,7 @@ def get_suggestions(db: Session = Depends(get_db)):
 
 @router.put("/settings", dependencies=[Depends(LEVELS)])
 def save_settings(body: ReorderSettingsIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
-    old = reorder.safety_days(db)
+    old = reorder.safety_days(db, lock=True)  # two saves at once queue up, so each audit entry has the true old value
     new = reorder.set_safety_days(db, body.safety_days)
     if new != old:
         audit.log(db, "settings.reorder", f"Safety days for suggested levels: {old} -> {new}",
@@ -38,25 +38,28 @@ def apply(body: ReorderApplyIn, audit: Audit = Depends(auditor), db: Session = D
     wanted = sorted(set(body.part_ids))
 
     def current() -> dict[int, dict]:
-        rows = {r["part_id"]: r for r in reorder.suggestions(db)["rows"]}
-        missing = [pid for pid in wanted if rows.get(pid, {}).get("suggested_min_level") is None]
+        rows = {r["part"].id: r for r in reorder.compute(db)["rows"]}
+        missing = [pid for pid in wanted if rows.get(pid, {}).get("suggested") is None]
         if missing:
-            raise Invalid(f"{len(missing)} of these parts have no suggestion (no delivery days, not in a planned set, "
-                          "inactive or not found). Reload the list and try again.")
+            which = "1 of these parts has" if len(missing) == 1 else f"{len(missing)} of these parts have"
+            raise Invalid(f"{which} no suggestion now (no delivery days, not in a planned set, inactive or not "
+                          "found). The list has been loaded again: check it and try again.",
+                          data={"reload": True})
         return rows
 
     current()  # parts that don't exist or have no suggestion are refused before anything is locked or written
     stock.lock_inventory(db, wanted)  # one at a time with anyone else changing these levels
     rows = current()  # again, with the levels as they are now that the rows are locked
     changed = []
-    for pid in sorted(wanted, key=lambda p: rows[p]["part_no"]):
+    for pid in sorted(wanted, key=lambda p: rows[p]["part"].part_no_key):
         r = rows[pid]
         if not r["differs"]:
             continue
-        stock.set_levels(db, part_id=pid, min_level=r["suggested_min_level"], critical_level=r["suggested_critical_level"])
-        changed.append({"part_no": r["part_no"],
-                        "min_level": [trail.qty(r["min_level"]), trail.qty(r["suggested_min_level"])],
-                        "critical_level": [trail.qty(r["critical_level"]), trail.qty(r["suggested_critical_level"])]})
+        low, critical = r["suggested"]  # exact Decimals (services/reorder.compute)
+        stock.set_levels(db, part_id=pid, min_level=low, critical_level=critical)
+        changed.append({"part_no": r["part"].part_no,
+                        "min_level": [trail.qty(r["min_level"]), trail.qty(low)],
+                        "critical_level": [trail.qty(r["critical_level"]), trail.qty(critical)]})
     if changed:
         names = ", ".join(c["part_no"] for c in changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
         audit.log(db, "stock.levels_suggested",

@@ -38,7 +38,8 @@ export async function openPartForm(part = null) {
       { key: 'category', label: 'Category', type: 'datalist', required: true, options: meta.categories, placeholder: 'Choose or type a category' },
       { key: 'unit', label: 'Unit', type: 'datalist', required: true, options: meta.units, placeholder: 'e.g. Nos, Kg, Mtr',
         hint: part && part.in_use ? "Can't change after stock is posted." : '' },
-      { key: 'source', label: 'Comes from', type: 'select', placeholder: 'Not set', options: meta.sources || [] },
+      { key: 'source', label: 'Source', type: 'select', placeholder: 'Not set', options: meta.sources || [],
+        hint: 'Where the part comes from.' },
       { key: 'lead_days', label: 'Delivery days', type: 'number', min: 0, step: 1, placeholder: 'e.g. 20',
         hint: 'Days from ordering to arrival. Used for the suggested stock levels.',
         validate: (v) => (v !== null && (!Number.isInteger(v) || v > 365) ? 'Use whole days, 0 to 365' : '') },
@@ -124,7 +125,7 @@ export async function openPartView(partId) {
   const pairs = [
     ['Part No.', isTempCode(p.part_no) ? h('span', { title: TEMP_CODE_HINT }, p.part_no, ' ', chip('Temporary code', 'info')) : p.part_no],
     ['Part Name', p.part_name], ['Description', p.description || '—'], ['Category', p.category],
-    ['Unit', p.unit], ['Comes from', p.source || '—'], ['Delivery days', p.lead_days === null ? '—' : `${p.lead_days} ${p.lead_days === 1 ? 'day' : 'days'}`],
+    ['Unit', p.unit], ['Source', p.source || '—'], ['Delivery days', p.lead_days === null ? '—' : `${p.lead_days} ${p.lead_days === 1 ? 'day' : 'days'}`],
     ['Status', statusChip(p.status)], ...extras.map((d) => [d.label, String(p.extra[d.key])]),
   ];
   dl.replaceChildren(...pairs.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', {}, v)]));
@@ -209,7 +210,7 @@ export async function render(root) {
 
   const search = searchBox('Search part no., name, description…', (q) => table.setSearch(q));
   const catSelect = selectBox([{ value: '', label: 'All categories' }], { label: 'Category', onChange: (v) => { category = v; applyFilter(); } });
-  const sourceSelect = selectBox([{ value: '', label: 'Comes from: any' }], { label: 'Comes from', onChange: (v) => { source = v; applyFilter(); } });
+  const sourceSelect = selectBox([{ value: '', label: 'All sources' }], { label: 'Source', onChange: (v) => { source = v; applyFilter(); } });
   const statusSelect = selectBox(
     [{ value: 'Active', label: 'Active' }, { value: 'Inactive', label: 'Inactive' }, { value: '', label: 'All statuses' }],
     { label: 'Status', value: 'Active', onChange: (v) => { status = v; applyFilter(); } },
@@ -241,7 +242,7 @@ export async function render(root) {
       { key: 'description', label: 'Description', render: (r) => h('div', { class: 'clip', title: r.description, text: r.description || '' }) },
       { key: 'category', label: 'Category' },
       { key: 'unit', label: 'Unit' },
-      { key: 'source', label: 'Comes from', render: (r) => r.source || '' },
+      { key: 'source', label: 'Source', render: (r) => r.source || '' },
       { key: 'lead_days', label: 'Delivery days', align: 'num', sortValue: (r) => r.lead_days ?? -1,
         render: (r) => (r.lead_days === null ? '' : String(r.lead_days)) },
       ...defs.map((d) => ({
@@ -297,7 +298,7 @@ export async function render(root) {
     catSelect.replaceChildren(h('option', { value: '', text: 'All categories' }), ...cats.map((c) => h('option', { value: c, text: c })));
     catSelect.value = cats.includes(category) ? category : '';
     const meta = await store.meta();
-    sourceSelect.replaceChildren(h('option', { value: '', text: 'Comes from: any' }),
+    sourceSelect.replaceChildren(h('option', { value: '', text: 'All sources' }),
       ...(meta.sources || []).map((s) => h('option', { value: s, text: s })), h('option', { value: '-', text: 'Not set' }));
     sourceSelect.value = source;
     table.setColumns(columns());

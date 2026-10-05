@@ -218,7 +218,7 @@ FIELD_LABELS = {
     "lead_days": "Delivery days",
     "monthly_plan": "Sets a month",
     "safety_days": "Safety days",
-    "part_ids": "Parts",
+    "part_ids": "Part list",
     "label": "Column name",
     "type": "Column type",
     "username": "User name",

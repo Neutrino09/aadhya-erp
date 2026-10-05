@@ -10,6 +10,8 @@ Decided with Aadish on 6 Oct 2026 (docs/DECISIONS.md):
   exact fraction (e.g. 50/3), so an exact whole number such as 500 is never rounded up to 501.
 * The app only suggests. The owner applies them (one part or all), so a level set by hand never
   changes without the owner.
+* An item that can't be produced (inactive in Item Master Data, or its part inactive) uses nothing,
+  even inside a planned set: recording that set is refused anyway (production.check_producible).
 """
 from __future__ import annotations
 
@@ -54,15 +56,19 @@ def clean_lead_days(value) -> int | None:
         return None
     try:
         days = Decimal(str(value).strip())
+        finite = days.is_finite()  # NaN, sNaN and Infinity are not days
     except Exception:  # noqa: BLE001 - any parse error is the same mistake
-        raise Invalid(f"Delivery days must be a whole number of days (got '{value}')") from None
+        finite = False
+    if not finite:
+        raise Invalid(f"Delivery days must be a whole number of days (got '{value}')")
     if days != days.to_integral_value() or days < 0 or days > MAX_LEAD_DAYS:
         raise Invalid(f"Delivery days must be a whole number from 0 to {MAX_LEAD_DAYS} (got '{value}')")
     return int(days)
 
 
-def safety_days(db: Session) -> int:
-    row = db.get(AppSetting, SAFETY_DAYS_KEY)
+def safety_days(db: Session, *, lock: bool = False) -> int:
+    """`lock`: read it with a row lock (PostgreSQL), before changing it, so two saves at once queue up."""
+    row = db.get(AppSetting, SAFETY_DAYS_KEY, with_for_update=lock or None, populate_existing=lock)
     try:
         return int(row.value) if row is not None else DEFAULT_SAFETY_DAYS
     except ValueError:
@@ -99,9 +105,12 @@ def daily_use(db: Session) -> tuple[dict[int, Fraction], list[ItemSet]]:
     for item_set in planned:
         per_set: "OrderedDict[int, dict]" = OrderedDict()
         for line in item_set.lines:
-            if not any(l.status == ACTIVE for l in line.item.lines):
+            item = line.item
+            if item.status != ACTIVE or item.part.status != ACTIVE:
+                continue  # can't be produced, so it uses nothing (production.check_producible)
+            if not any(l.status == ACTIVE for l in item.lines):
                 continue  # an item without active components uses nothing
-            component_totals(line.item, line.qty, into=per_set)
+            component_totals(item, line.qty, into=per_set)
         for part_id, entry in per_set.items():
             per_day = Fraction(entry["qty_per"]) * Fraction(dec(item_set.monthly_plan)) / DAYS_PER_MONTH
             use[part_id] = use.get(part_id, Fraction(0)) + per_day
@@ -115,8 +124,9 @@ def suggestion(per_day: Fraction, lead_days: int | None, margin: int) -> tuple[D
     return Decimal(math.ceil(per_day * (lead_days + margin))), Decimal(math.ceil(per_day * lead_days))
 
 
-def suggestions(db: Session) -> dict:
-    """Every active part that a planned set uses, with its current and suggested levels."""
+def compute(db: Session) -> dict:
+    """Every active part that a planned set uses, with its current and suggested levels, all exact
+    (Decimal and Fraction). Applying uses these; suggestions() turns them into the screen's answer."""
     margin = safety_days(db)
     use, planned = daily_use(db)
     rows = []
@@ -128,27 +138,43 @@ def suggestions(db: Session) -> dict:
             .order_by(Part.part_no_key)
         ).all()
         for part, inv in parts:
-            per_day = use[part.id]
             current_low = dec(inv.min_level) if inv else Decimal("0")
             current_critical = dec(inv.critical_level) if inv else Decimal("0")
-            sug = suggestion(per_day, part.lead_days, margin)
+            sug = suggestion(use[part.id], part.lead_days, margin)
             rows.append({
-                "part_id": part.id,
-                "part_no": part.part_no,
-                "part_name": part.part_name,
-                "unit": part.unit,
-                "source": part.source,
-                "lead_days": part.lead_days,
-                "per_day": f4(Decimal(per_day.numerator) / Decimal(per_day.denominator)),
-                "min_level": f4(current_low),
-                "critical_level": f4(current_critical),
-                "suggested_min_level": None if sug is None else f4(sug[0]),
-                "suggested_critical_level": None if sug is None else f4(sug[1]),
+                "part": part,
+                "per_day": use[part.id],
+                "min_level": current_low,
+                "critical_level": current_critical,
+                "suggested": sug,  # (low, critical) or None
                 "differs": sug is not None and (sug[0] != current_low or sug[1] != current_critical),
             })
+    return {"safety_days": margin, "sets": planned, "rows": rows}
+
+
+def suggestions(db: Session) -> dict:
+    """compute() as the screen's answer (numbers as JSON floats, like every other answer)."""
+    result = compute(db)
     return {
-        "safety_days": margin,
-        "days_per_month": int(DAYS_PER_MONTH),
-        "sets": [{"id": s.id, "code": s.code, "name": s.name, "monthly_plan": f4(s.monthly_plan)} for s in planned],
-        "rows": rows,
+        "safety_days": result["safety_days"],
+        "days_per_month": DAYS_PER_MONTH,
+        "sets": [{"id": s.id, "code": s.code, "name": s.name, "monthly_plan": f4(s.monthly_plan)}
+                 for s in result["sets"]],
+        "rows": [
+            {
+                "part_id": r["part"].id,
+                "part_no": r["part"].part_no,
+                "part_name": r["part"].part_name,
+                "unit": r["part"].unit,
+                "source": r["part"].source,
+                "lead_days": r["part"].lead_days,
+                "per_day": f4(Decimal(r["per_day"].numerator) / Decimal(r["per_day"].denominator)),
+                "min_level": f4(r["min_level"]),
+                "critical_level": f4(r["critical_level"]),
+                "suggested_min_level": None if r["suggested"] is None else f4(r["suggested"][0]),
+                "suggested_critical_level": None if r["suggested"] is None else f4(r["suggested"][1]),
+                "differs": r["differs"],
+            }
+            for r in result["rows"]
+        ],
     }

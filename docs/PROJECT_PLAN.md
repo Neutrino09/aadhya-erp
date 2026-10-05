@@ -36,7 +36,7 @@ Build in this order, each one usable on its own:
 - Done when: accounts can raise an invoice, record the payment, and see what each customer owes, without help.
 
 ## Later, not now
-- Outside-vendor vs local-consumable stock split with reorder points and "order now" warnings (needs Aadish's vendor list and monthly volume).
+- Outside-vendor vs local-consumable stock split with reorder points and "order now" warnings. Done in part on 6 Oct 2026: each part's source and delivery days, and suggested low and critical levels from the monthly plan. Still later: vendor names, pack size, minimum order and order frequency (option C).
 - Purchase orders from the FML plan, GRN vs invoice matching.
 - T3 hatrack and the URBANIA project.
 - Multi-level BOM, undo for confirmed documents.
