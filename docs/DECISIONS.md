@@ -94,3 +94,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - OV-BLR means Bangalore. WF10002 (AC duct cover fabric) comes from the same Bangalore supplier as WF10001 (top carpet), 15 to 20 days.
 - Floor may see a part's source and delivery time (it is not money).
 - T2 volume: about 250-300 sets (LH + RH); the period is still to be confirmed (OPEN_QUESTIONS.md).
+- T2 volume for planning: 300 sets (LH + RH) a month. "Plan Qty 750" in the sheet is, Aadish thinks, the total number of hatracks (LH + RH) on the order.
+- Delivery-time ranges are stored as the longer end, for safety (15-20 days = 20, 15-30 days = 30).
+- Option B: each part gets a Source (ACE, Indore, Madhya Pradesh, Bangalore, Outside) and Delivery days. From the monthly plan, the app suggests low and critical levels per part. A full vendor list (option C) comes later.
+- Load the T2 starter data online (python -m app.seed).

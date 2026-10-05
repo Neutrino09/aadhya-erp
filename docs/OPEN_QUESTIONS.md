@@ -33,7 +33,5 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 - Real part numbers for the 11 TMP- parts (not urgent).
 
 ## Vendor and delivery-time sheet (6 Oct 2026, "T2 hatrck Child Part ,BOM+.xlsx", dated 27 Sep 2026)
-All 47 parts match the app's T2 parts. Codes: ACE (local), IN (Indore, local), OV-MP (outside, Madhya Pradesh), OV (outside), OV-BLR (1 part). Nothing is built from it yet; how to store it is still to be decided with Aadish (options A, B, C in the chat of 6 Oct 2026: own columns, proper Source and Delivery-days fields with suggested low and critical levels, or a full vendor list later).
-- Ranges (15-20, 15-30 days): store the longer end, for safety?
-- Volume: Aadish expects 250-300 T2 sets (LH + RH) for T2. Per month? (The sheet's header says "Plan Qty 750": what is that 750?)
+All 47 parts match the app's T2 parts. Codes: ACE (local), IN (Indore, local), OV-MP (outside, Madhya Pradesh), OV (outside), OV-BLR (1 part). Decided 6 Oct 2026: option B (see DECISIONS.md).
 
