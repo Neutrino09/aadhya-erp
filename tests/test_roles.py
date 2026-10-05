@@ -82,6 +82,10 @@ EXPECTED = {
     ("GET", "/api/sales"): {O, A},
     ("GET", "/api/sales/{sale_id}"): {O, A},
     ("POST", "/api/sales"): {O, A},
+    # Suggested low and critical levels: the owner's, like the levels themselves (Aadish, 6 Oct 2026)
+    ("GET", "/api/reorder"): {O},
+    ("PUT", "/api/reorder/settings"): {O},
+    ("POST", "/api/reorder/apply"): {O},
     # Audit trail
     ("GET", "/api/audit"): {O},
     # Users

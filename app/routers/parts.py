@@ -14,6 +14,7 @@ from ..schemas import PartIn, StatusIn
 from ..serializers import inventory_row, part_out, txn_out
 from ..services import masters
 from ..services.common import AppError, Invalid, key_of, normalize_unit
+from ..services.reorder import clean_lead_days, clean_source
 from ..services.fields import list_fields
 from ..services.tabular import read_table, text, write_xlsx
 from ._common import check_code, import_result, xlsx_response
@@ -27,10 +28,14 @@ IMPORT_COLUMNS = {
     "category": ["Category"],
     "unit": ["Unit", "UOM", "Unit of Measure"],
     "status": ["Status"],
+    "source": ["Source", "Vendor", "Comes from"],
+    "lead_days": ["Delivery days", "Delivery time (days)", "Lead days", "Lead time", "Lead time (days)"],
 }
 LABELS = {"part_name": "Part Name", "unit": "Unit", "category": "Category"}
-PART_FIELDS = ("part_no", "part_name", "description", "category", "unit", "status", "extra")
-LABELS_ALL = {**LABELS, "part_no": "Part No.", "description": "Description", "status": "Status", "extra": "Extra columns"}
+PART_FIELDS = ("part_no", "part_name", "description", "category", "unit", "status", "extra", "source", "lead_days")
+LABELS_ALL = {**LABELS, "part_no": "Part No.", "description": "Description", "status": "Status", "extra": "Extra columns",
+              "source": "Source", "lead_days": "Delivery days"}
+OPTIONAL = ("source", "lead_days")  # left out of a request = unchanged (older screens and files don't send them)
 
 
 @router.get("", dependencies=[Depends(ANYONE)])
@@ -53,6 +58,8 @@ def create_part(body: PartIn, audit: Audit = Depends(auditor), db: Session = Dep
         unit=normalize_unit(body.unit),
         status=body.status,
         extra=body.extra,
+        source=body.source,
+        lead_days=body.lead_days,
     )
     audit.log(db, "part.create", f"Created part {part.part_no} · {part.part_name} ({part.category}, {part.unit})",
               entity_id=part.id, details=trail.snapshot(part, PART_FIELDS))
@@ -71,10 +78,12 @@ def export_parts(user: CurrentUser = Depends(current_user), db: Session = Depend
         ("Category", 18, "text"),
         ("Unit", 8, "text"),
         ("Status", 10, "text"),
+        ("Source", 16, "text"),
+        ("Delivery days", 14, "text"),
     ] + [(f.label, 18, f.field_type) for f in fields]
     parts = db.execute(select(Part).order_by(Part.part_no_key)).scalars()
     rows = [
-        [p.part_no, p.part_name, p.description, p.category, p.unit, p.status]
+        [p.part_no, p.part_name, p.description, p.category, p.unit, p.status, p.source or None, p.lead_days]
         + [(p.extra or {}).get(f.field_key) for f in fields]
         for p in parts
     ]
@@ -119,6 +128,10 @@ async def import_parts(
                 if status not in (ACTIVE, INACTIVE):
                     raise Invalid(f"Status must be Active or Inactive (got '{data['status']}')")
                 data["status"] = status
+            if text(rec.get("source")):
+                data["source"] = clean_source(text(rec.get("source")))
+            if text(rec.get("lead_days")):
+                data["lead_days"] = clean_lead_days(text(rec.get("lead_days")))
             extra = {k[2:]: v for k, v in rec.items() if k.startswith("x:") and v not in (None, "")}
 
             existing = masters.find_part_by_no(db, part_no)
@@ -202,6 +215,9 @@ def update_part(part_id: int, body: PartIn, audit: Audit = Depends(auditor), db:
     part = masters.get_part(db, part_id)
     before = trail.snapshot(part, PART_FIELDS)
     data = body.model_dump()
+    for name in OPTIONAL:
+        if name not in body.model_fields_set:
+            data.pop(name)
     data["unit"] = normalize_unit(data["unit"])
     masters.update_part(db, part, data)
     diff = trail.changed(before, part)

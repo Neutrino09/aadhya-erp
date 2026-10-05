@@ -68,6 +68,10 @@ class Part(TimestampMixin, Base):
     unit: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False, default=ACTIVE)
     extra: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # Where it comes from (one of services/reorder.SOURCES, "" = not set) and the days it takes to arrive
+    # after ordering (None = not set). Not money: Floor sees them (Aadish, 6 Oct 2026).
+    source: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    lead_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     inventory: Mapped[Optional["Inventory"]] = relationship(
         back_populates="part", uselist=False, cascade="all, delete-orphan"
@@ -142,6 +146,8 @@ class ItemSet(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False, default=ACTIVE)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Sets planned a month (0 = no plan). Used for the suggested low and critical levels (services/reorder.py).
+    monthly_plan: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
 
     lines: Mapped[list["ItemSetLine"]] = relationship(
         back_populates="item_set", cascade="all, delete-orphan", order_by="ItemSetLine.id"
@@ -392,3 +398,12 @@ class DocCounter(Base):
 
     name: Mapped[str] = mapped_column(String(20), primary_key=True)
     last_value: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AppSetting(Base):
+    """One setting of the app, changed by the owner (e.g. reorder_safety_days)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200), nullable=False)

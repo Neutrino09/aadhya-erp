@@ -38,6 +38,10 @@ export async function openPartForm(part = null) {
       { key: 'category', label: 'Category', type: 'datalist', required: true, options: meta.categories, placeholder: 'Choose or type a category' },
       { key: 'unit', label: 'Unit', type: 'datalist', required: true, options: meta.units, placeholder: 'e.g. Nos, Kg, Mtr',
         hint: part && part.in_use ? "Can't change after stock is posted." : '' },
+      { key: 'source', label: 'Comes from', type: 'select', placeholder: 'Not set', options: meta.sources || [] },
+      { key: 'lead_days', label: 'Delivery days', type: 'number', min: 0, step: 1, placeholder: 'e.g. 20',
+        hint: 'Days from ordering to arrival. Used for the suggested stock levels.',
+        validate: (v) => (v !== null && (!Number.isInteger(v) || v > 365) ? 'Use whole days, 0 to 365' : '') },
       ...extraFields(defs),
     ],
     part || {},
@@ -57,7 +61,7 @@ export async function openPartForm(part = null) {
     const v = form.values();
     const body = {
       part_no: v.part_no, part_name: v.part_name, description: v.description, category: v.category, unit: v.unit,
-      status: part ? part.status : 'Active', extra: v.extra,
+      status: part ? part.status : 'Active', extra: v.extra, source: v.source || '', lead_days: v.lead_days,
     };
     dlg.setBusy(true);
     try {
@@ -120,7 +124,8 @@ export async function openPartView(partId) {
   const pairs = [
     ['Part No.', isTempCode(p.part_no) ? h('span', { title: TEMP_CODE_HINT }, p.part_no, ' ', chip('Temporary code', 'info')) : p.part_no],
     ['Part Name', p.part_name], ['Description', p.description || '—'], ['Category', p.category],
-    ['Unit', p.unit], ['Status', statusChip(p.status)], ...extras.map((d) => [d.label, String(p.extra[d.key])]),
+    ['Unit', p.unit], ['Comes from', p.source || '—'], ['Delivery days', p.lead_days === null ? '—' : `${p.lead_days} ${p.lead_days === 1 ? 'day' : 'days'}`],
+    ['Status', statusChip(p.status)], ...extras.map((d) => [d.label, String(p.extra[d.key])]),
   ];
   dl.replaceChildren(...pairs.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', {}, v)]));
 
@@ -177,6 +182,7 @@ export async function render(root) {
   let parts = [];
   let defs = [];
   let category = '';
+  let source = '';
   let status = 'Active';
 
   const frame = pageFrame(root, {
@@ -191,7 +197,7 @@ export async function render(root) {
           openImportDialog({
             title: 'Import parts',
             endpoint: '/api/parts/import',
-            help: 'Rows are matched on Part No.: new numbers are created, existing ones updated. Needed columns: Part No., Part Name, Category, Unit (Description and Status optional). Tip: Export gives you a file in the right format.',
+            help: 'Rows are matched on Part No.: new numbers are created, existing ones updated. Needed columns: Part No., Part Name, Category, Unit (Description, Status, Source and Delivery days optional). Tip: Export gives you a file in the right format.',
             summary: (r) => `${r.created} new, ${r.updated} updated, ${r.unchanged} unchanged`,
             onDone: () => notifyChanged('part'),
           }),
@@ -203,6 +209,7 @@ export async function render(root) {
 
   const search = searchBox('Search part no., name, description…', (q) => table.setSearch(q));
   const catSelect = selectBox([{ value: '', label: 'All categories' }], { label: 'Category', onChange: (v) => { category = v; applyFilter(); } });
+  const sourceSelect = selectBox([{ value: '', label: 'Comes from: any' }], { label: 'Comes from', onChange: (v) => { source = v; applyFilter(); } });
   const statusSelect = selectBox(
     [{ value: 'Active', label: 'Active' }, { value: 'Inactive', label: 'Inactive' }, { value: '', label: 'All statuses' }],
     { label: 'Status', value: 'Active', onChange: (v) => { status = v; applyFilter(); } },
@@ -234,6 +241,9 @@ export async function render(root) {
       { key: 'description', label: 'Description', render: (r) => h('div', { class: 'clip', title: r.description, text: r.description || '' }) },
       { key: 'category', label: 'Category' },
       { key: 'unit', label: 'Unit' },
+      { key: 'source', label: 'Comes from', render: (r) => r.source || '' },
+      { key: 'lead_days', label: 'Delivery days', align: 'num', sortValue: (r) => r.lead_days ?? -1,
+        render: (r) => (r.lead_days === null ? '' : String(r.lead_days)) },
       ...defs.map((d) => ({
         key: `x_${d.key}`,
         label: d.label,
@@ -271,11 +281,12 @@ export async function render(root) {
   }
 
   function applyFilter() {
-    table.setFilter((r) => (!category || r.category === category) && (!status || r.status === status));
+    table.setFilter((r) => (!category || r.category === category) && (!status || r.status === status)
+      && (!source || (source === '-' ? !r.source : r.source === source)));
   }
 
   const body = h('div', {},
-    h('div', { class: 'toolbar' }, search.el, catSelect, statusSelect, h('div', { class: 'spacer' }), count),
+    h('div', { class: 'toolbar' }, search.el, catSelect, sourceSelect, statusSelect, h('div', { class: 'spacer' }), count),
     table.el,
   );
   frame.body.append(card({ body, flush: true }));
@@ -285,6 +296,10 @@ export async function render(root) {
     const cats = [...new Set(parts.map((p) => p.category).filter(Boolean))].sort();
     catSelect.replaceChildren(h('option', { value: '', text: 'All categories' }), ...cats.map((c) => h('option', { value: c, text: c })));
     catSelect.value = cats.includes(category) ? category : '';
+    const meta = await store.meta();
+    sourceSelect.replaceChildren(h('option', { value: '', text: 'Comes from: any' }),
+      ...(meta.sources || []).map((s) => h('option', { value: s, text: s })), h('option', { value: '-', text: 'Not set' }));
+    sourceSelect.value = source;
     table.setColumns(columns());
     applyFilter();
     table.setRows(parts);

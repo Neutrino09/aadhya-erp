@@ -24,7 +24,7 @@ def test_parts_export_and_import_round_trip(client):
     wb = load_workbook(io.BytesIO(r.content))
     ws = wb.active
     header = [c.value for c in ws[1]]
-    assert header == ["Part No.", "Part Name", "Description", "Category", "Unit", "Status"]
+    assert header == ["Part No.", "Part Name", "Description", "Category", "Unit", "Status", "Source", "Delivery days"]
     assert ws.max_row == 50
 
     content = _xlsx([

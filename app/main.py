@@ -23,7 +23,7 @@ from .models import OWNER
 from .permissions import NOT_ALLOWED, SAFE_DOWNLOADS, CurrentUser, hide_money_and_customers, sees_money
 from .routers import audit as audit_routes
 from .routers import auth as auth_routes
-from .routers import inventory, items, meta, parties, parts, production, sales, sets
+from .routers import inventory, items, meta, parties, parts, production, reorder, sales, sets
 from .schemas import FIELD_LABELS
 from .services.common import AppError
 
@@ -220,7 +220,7 @@ async def validation_handler(_request: Request, exc: RequestValidationError):
 app.include_router(auth_routes.router)
 app.include_router(auth_routes.users_router)
 app.include_router(audit_routes.router)
-for module in (meta, parts, parties, items, inventory, production, sets, sales):
+for module in (meta, parts, parties, items, inventory, production, sets, sales, reorder):
     app.include_router(module.router)
 
 app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")

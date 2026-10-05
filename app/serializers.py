@@ -25,6 +25,8 @@ def part_out(part: Part, inv: Optional[Inventory] = None, in_use: bool = False) 
         "unit": part.unit,
         "status": part.status,
         "extra": part.extra or {},
+        "source": part.source or "",
+        "lead_days": part.lead_days,
         "stock": f4(qty),
         "in_use": in_use,
         "created_at": _ts(part.created_at),
@@ -182,6 +184,7 @@ def set_out(item_set: ItemSet, *, used: bool = False) -> dict[str, Any]:
         "name": item_set.name,
         "notes": item_set.notes,
         "status": item_set.status,
+        "monthly_plan": f4(item_set.monthly_plan or 0),
         "used": used,
         "lines": [
             {

@@ -1,0 +1,154 @@
+"""Suggested low and critical stock levels, from the monthly plan and each part's delivery time.
+
+Decided with Aadish on 6 Oct 2026 (docs/DECISIONS.md):
+* Daily use of a part = (sets planned a month x the part's quantity in one set) / 30, added up over
+  every active set with a plan. A month is taken as 30 days because delivery times are calendar days.
+* Critical = daily use x delivery days: below this, stock runs out before a new order can arrive.
+* Low ("order now") = daily use x (delivery days + safety days). Safety days start at 7; the owner
+  changes them on the Suggested levels screen.
+* Suggestions are rounded up to a whole number (never less stock than needed).
+* The app only suggests. The owner applies them (one part or all), so a level set by hand never
+  changes without the owner.
+"""
+from __future__ import annotations
+
+from collections import OrderedDict
+from decimal import ROUND_CEILING, Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..models import ACTIVE, AppSetting, Inventory, Item, ItemLine, ItemSet, ItemSetLine, Part
+from .common import Invalid, dec, f4
+from .production import component_totals
+
+# Where a part comes from. The codes in Aadish's sheet ("T2 hatrck Child Part ,BOM+.xlsx") map onto these.
+SOURCES = ["Ace", "Indore", "Madhya Pradesh", "Bangalore", "Outside"]
+SOURCE_CODES = {"ACE": "Ace", "IN": "Indore", "OV-MP": "Madhya Pradesh", "OV-BLR": "Bangalore", "OV": "Outside"}
+
+DAYS_PER_MONTH = Decimal("30")
+SAFETY_DAYS_KEY = "reorder_safety_days"
+DEFAULT_SAFETY_DAYS = 7
+MAX_SAFETY_DAYS = 365
+MAX_LEAD_DAYS = 365
+
+
+def clean_source(value) -> str:
+    """'' or one of SOURCES. Accepts the sheet's codes (OV-MP) and any capitalisation ('indore')."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    by_name = {s.lower(): s for s in SOURCES}
+    found = by_name.get(text.lower()) or SOURCE_CODES.get(text.upper())
+    if found is None:
+        raise Invalid(f"Source must be one of {', '.join(SOURCES)} (got '{text}')")
+    return found
+
+
+def clean_lead_days(value) -> int | None:
+    """None (not set) or whole days from 0 to MAX_LEAD_DAYS."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        days = Decimal(str(value).strip())
+    except Exception:  # noqa: BLE001 - any parse error is the same mistake
+        raise Invalid(f"Delivery days must be a whole number of days (got '{value}')") from None
+    if days != days.to_integral_value() or days < 0 or days > MAX_LEAD_DAYS:
+        raise Invalid(f"Delivery days must be a whole number from 0 to {MAX_LEAD_DAYS} (got '{value}')")
+    return int(days)
+
+
+def safety_days(db: Session) -> int:
+    row = db.get(AppSetting, SAFETY_DAYS_KEY)
+    try:
+        return int(row.value) if row is not None else DEFAULT_SAFETY_DAYS
+    except ValueError:
+        return DEFAULT_SAFETY_DAYS
+
+
+def set_safety_days(db: Session, days: int) -> int:
+    if days < 0 or days > MAX_SAFETY_DAYS:
+        raise Invalid(f"Safety days must be from 0 to {MAX_SAFETY_DAYS}")
+    row = db.get(AppSetting, SAFETY_DAYS_KEY)
+    if row is None:
+        db.add(AppSetting(key=SAFETY_DAYS_KEY, value=str(days)))
+    else:
+        row.value = str(days)
+    db.flush()
+    return days
+
+
+def daily_use(db: Session) -> tuple[dict[int, Decimal], list[ItemSet]]:
+    """Each part's use per day from the active sets that have a monthly plan, and those sets."""
+    planned = list(
+        db.execute(
+            select(ItemSet)
+            .where(ItemSet.status == ACTIVE, ItemSet.monthly_plan > 0)
+            .options(
+                selectinload(ItemSet.lines).selectinload(ItemSetLine.item).selectinload(Item.part),
+                selectinload(ItemSet.lines).selectinload(ItemSetLine.item).selectinload(Item.lines)
+                .selectinload(ItemLine.part),
+            )
+            .order_by(ItemSet.code_key)
+        ).scalars()
+    )
+    use: dict[int, Decimal] = {}
+    for item_set in planned:
+        per_set: "OrderedDict[int, dict]" = OrderedDict()
+        for line in item_set.lines:
+            if not any(l.status == ACTIVE for l in line.item.lines):
+                continue  # an item without active components uses nothing
+            component_totals(line.item, line.qty, into=per_set)
+        for part_id, entry in per_set.items():
+            use[part_id] = use.get(part_id, Decimal("0")) + entry["qty_per"] * dec(item_set.monthly_plan) / DAYS_PER_MONTH
+    return use, planned
+
+
+def _up(value: Decimal) -> Decimal:
+    return value.to_integral_value(rounding=ROUND_CEILING)
+
+
+def suggestion(per_day: Decimal, lead_days: int | None, margin: int) -> tuple[Decimal, Decimal] | None:
+    """(low, critical) or None when there is nothing to base it on."""
+    if lead_days is None or per_day <= 0:
+        return None
+    return _up(per_day * (lead_days + margin)), _up(per_day * lead_days)
+
+
+def suggestions(db: Session) -> dict:
+    """Every active part that a planned set uses, with its current and suggested levels."""
+    margin = safety_days(db)
+    use, planned = daily_use(db)
+    rows = []
+    if use:
+        parts = db.execute(
+            select(Part, Inventory)
+            .outerjoin(Inventory, Inventory.part_id == Part.id)
+            .where(Part.id.in_(list(use)), Part.status == ACTIVE)
+            .order_by(Part.part_no_key)
+        ).all()
+        for part, inv in parts:
+            per_day = use[part.id]
+            current_low = dec(inv.min_level) if inv else Decimal("0")
+            current_critical = dec(inv.critical_level) if inv else Decimal("0")
+            sug = suggestion(per_day, part.lead_days, margin)
+            rows.append({
+                "part_id": part.id,
+                "part_no": part.part_no,
+                "part_name": part.part_name,
+                "unit": part.unit,
+                "source": part.source,
+                "lead_days": part.lead_days,
+                "per_day": f4(per_day),
+                "min_level": f4(current_low),
+                "critical_level": f4(current_critical),
+                "suggested_min_level": None if sug is None else f4(sug[0]),
+                "suggested_critical_level": None if sug is None else f4(sug[1]),
+                "differs": sug is not None and (sug[0] != current_low or sug[1] != current_critical),
+            })
+    return {
+        "safety_days": margin,
+        "days_per_month": int(DAYS_PER_MONTH),
+        "sets": [{"id": s.id, "code": s.code, "name": s.name, "monthly_plan": f4(s.monthly_plan)} for s in planned],
+        "rows": rows,
+    }

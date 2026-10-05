@@ -23,7 +23,7 @@ def _lines(body: SetIn) -> list[dict]:
     return [{"item_id": line.item_id, "qty": line.qty} for line in body.lines]
 
 
-SET_LABELS = {"code": "Code", "name": "Name", "notes": "Notes", "lines": "Items"}
+SET_LABELS = {"code": "Code", "name": "Name", "notes": "Notes", "lines": "Items", "monthly_plan": "Sets a month"}
 
 
 def _contents(db: Session, set_id: int) -> str:
@@ -46,10 +46,12 @@ def get_set(set_id: int, db: Session = Depends(get_db)):
 
 @router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])
 def create_set(body: SetIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
-    item_set = sets.create(db, code=body.code, name=body.name, notes=body.notes, lines=_lines(body))
+    item_set = sets.create(db, code=body.code, name=body.name, notes=body.notes, lines=_lines(body),
+                           monthly_plan=body.monthly_plan)
     contents = _contents(db, item_set.id)
     audit.log(db, "set.create", f"Created set {item_set.code} · {item_set.name}: {contents}", entity_id=item_set.id,
-              details={"code": item_set.code, "name": item_set.name, "lines": contents})
+              details={"code": item_set.code, "name": item_set.name, "lines": contents,
+                       "monthly_plan": item_set.monthly_plan})
     db.commit()
     return set_out(sets.load(db, item_set.id))
 
@@ -57,10 +59,13 @@ def create_set(body: SetIn, audit: Audit = Depends(auditor), db: Session = Depen
 @router.put("/{set_id}", dependencies=[Depends(MASTER_WRITE)])
 def update_set(set_id: int, body: SetIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
     old = sets.load(db, set_id)
-    before = {"code": old.code, "name": old.name, "notes": old.notes, "lines": _contents(db, set_id)}
-    item_set = sets.update(db, old, code=body.code, name=body.name, notes=body.notes, lines=_lines(body))
+    before = {"code": old.code, "name": old.name, "notes": old.notes, "lines": _contents(db, set_id),
+              "monthly_plan": trail.qty(old.monthly_plan)}
+    item_set = sets.update(db, old, code=body.code, name=body.name, notes=body.notes, lines=_lines(body),
+                           monthly_plan=body.monthly_plan)
     db.flush()
-    after = {"code": item_set.code, "name": item_set.name, "notes": item_set.notes, "lines": _contents(db, set_id)}
+    after = {"code": item_set.code, "name": item_set.name, "notes": item_set.notes, "lines": _contents(db, set_id),
+             "monthly_plan": trail.qty(item_set.monthly_plan)}
     diff = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
     audit.log(db, "set.update", f"Edited set {item_set.code}: {trail.changed_text(diff, SET_LABELS)}",
               entity_id=item_set.id, details={"changed": diff})

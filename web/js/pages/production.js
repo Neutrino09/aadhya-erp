@@ -50,6 +50,8 @@ function openSetForm(existing, items, onSaved) {
   const code = h('input', { class: 'input', maxlength: '40', placeholder: 'e.g. T2-SET', value: existing?.code || '' });
   const name = h('input', { class: 'input', maxlength: '200', placeholder: 'e.g. T2 hatrack set (LH + RH)', value: existing?.name || '' });
   const notes = h('input', { class: 'input', maxlength: '2000', placeholder: 'Optional', value: existing?.notes || '' });
+  const plan = h('input', { class: 'input', type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: 'e.g. 300',
+    value: existing && Number(existing.monthly_plan) > 0 ? String(existing.monthly_plan) : '' });
   const rowsBox = h('div', { class: 'set-lines' });
   const error = h('div');
 
@@ -75,7 +77,8 @@ function openSetForm(existing, items, onSaved) {
     size: 'wide',
     body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
       h('div', { class: 'form-grid' }, field('Set code', code, true), field('Set name', name, true)),
-      field('Notes', notes),
+      h('div', { class: 'form-grid' }, field('Notes', notes),
+        field('Sets a month', plan, false, 'Planned production. Used for the suggested stock levels. Empty = no plan.')),
       h('div', { class: 'field' },
         h('div', { class: 'field-label' }, 'Items in one set', h('span', { class: 'req', text: '*' })),
         h('div', { class: 'set-line set-line-head' }, h('span', { text: 'Item' }), h('span', { text: 'Qty per set' }), h('span')),
@@ -96,7 +99,9 @@ function openSetForm(existing, items, onSaved) {
     });
     if (lines.some((l) => !l.item_id)) return error.replaceChildren(strip('error', 'Choose an item on every row, or remove the empty row.'));
     if (lines.some((l) => !(l.qty > 0))) return error.replaceChildren(strip('error', 'Every quantity per set must be greater than 0.'));
-    const body = { code: code.value.trim(), name: name.value.trim(), notes: notes.value.trim(), lines };
+    const monthlyPlan = plan.value.trim() === '' ? 0 : Number(plan.value);
+    if (!(monthlyPlan >= 0)) return error.replaceChildren(strip('error', 'Sets a month must be a number, 0 or more.'));
+    const body = { code: code.value.trim(), name: name.value.trim(), notes: notes.value.trim(), lines, monthly_plan: monthlyPlan };
     dlg.setBusy(true);
     try {
       const saved = existing ? await api.put(`/api/sets/${existing.id}`, body) : await api.post('/api/sets', body);
@@ -118,6 +123,7 @@ async function openSetsDialog() {
     columns: [
       { key: 'code', label: 'Set', render: (s) => h('div', {}, h('div', { class: 'cell-main nowrap', text: s.code }), h('div', { class: 'cell-sub', text: s.name })) },
       { key: 'contents', label: 'Items in one set', render: (s) => setContents(s), sortValue: (s) => setContents(s) },
+      { key: 'monthly_plan', label: 'Sets a month', align: 'num', render: (s) => (Number(s.monthly_plan) > 0 ? num(s.monthly_plan) : '—') },
       { key: 'status', label: 'Status', render: (s) => statusChip(s.status) },
       {
         key: 'actions', label: '',

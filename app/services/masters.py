@@ -22,6 +22,7 @@ from ..models import (
 )
 from .common import Conflict, Invalid, NotFound, dec, key_of
 from .fields import clean_extra
+from .reorder import clean_lead_days, clean_source
 
 PARTY_TYPES = ["Customer", "Supplier", "Customer & Supplier", "Job Worker", "Other"]
 DEFAULT_UNITS = ["Nos", "Kg", "Mtr", "Sqft", "Sqm", "Ltr", "Set", "Pair", "Roll", "Sheet", "Box", "Pkt"]
@@ -83,6 +84,8 @@ def create_part(
     description: str = "",
     status: str = ACTIVE,
     extra: dict[str, Any] | None = None,
+    source: str | None = "",
+    lead_days: int | None = None,
 ) -> Part:
     _check_part_no_free(db, part_no)
     part = Part(
@@ -94,6 +97,8 @@ def create_part(
         unit=unit,
         status=status,
         extra=clean_extra(db, "part", extra),
+        source=clean_source(source),
+        lead_days=clean_lead_days(lead_days),
     )
     part.inventory = Inventory(
         qty_on_hand=Decimal("0"), min_level=Decimal("0"), critical_level=Decimal("0"), rate=Decimal("0")
@@ -126,6 +131,10 @@ def update_part(db: Session, part: Part, data: dict[str, Any]) -> Part:
             setattr(part, field, data[field])
     if "extra" in data:
         part.extra = clean_extra(db, "part", data["extra"], part.extra)
+    if "source" in data:
+        part.source = clean_source(data["source"])
+    if "lead_days" in data:
+        part.lead_days = clean_lead_days(data["lead_days"])
     db.flush()
     return part
 

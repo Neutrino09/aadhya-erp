@@ -87,10 +87,18 @@ def _clean_lines(db: Session, lines: list[dict], current_item_ids: set[int]) -> 
     return result
 
 
-def create(db: Session, *, code: str, name: str, notes: str, lines: list[dict]) -> ItemSet:
+def _plan(value) -> Decimal:
+    plan = q4(value)
+    if plan < 0:
+        raise Invalid("Sets a month can't be negative")
+    return plan
+
+
+def create(db: Session, *, code: str, name: str, notes: str, lines: list[dict], monthly_plan=None) -> ItemSet:
     _check_code_free(db, code)
     cleaned = _clean_lines(db, lines, set())
-    item_set = ItemSet(code=code, code_key=key_of(code), name=name, notes=notes or "", status=ACTIVE)
+    item_set = ItemSet(code=code, code_key=key_of(code), name=name, notes=notes or "", status=ACTIVE,
+                       monthly_plan=_plan(monthly_plan or 0))
     db.add(item_set)
     db.flush()
     for item, qty in cleaned:
@@ -99,10 +107,15 @@ def create(db: Session, *, code: str, name: str, notes: str, lines: list[dict]) 
     return item_set
 
 
-def update(db: Session, item_set: ItemSet, *, code: str, name: str, notes: str, lines: list[dict]) -> ItemSet:
+def update(
+    db: Session, item_set: ItemSet, *, code: str, name: str, notes: str, lines: list[dict], monthly_plan=None
+) -> ItemSet:
+    """`monthly_plan` None = unchanged."""
     _check_code_free(db, code, exclude_id=item_set.id)
     cleaned = _clean_lines(db, lines, {line.item_id for line in item_set.lines})
     item_set.code, item_set.code_key, item_set.name, item_set.notes = code, key_of(code), name, notes or ""
+    if monthly_plan is not None:
+        item_set.monthly_plan = _plan(monthly_plan)
     # Past production keeps its own quantities, so the contents can change at any time.
     existing = {line.item_id: line for line in item_set.lines}
     keep = {item.id for item, _ in cleaned}

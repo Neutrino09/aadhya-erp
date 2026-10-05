@@ -155,6 +155,116 @@ async function openLevels(row) {
   }
 }
 
+// Owner: low and critical levels worked out from the monthly plan and each part's delivery days
+// (app/services/reorder.py). The server works them out again when they are applied.
+async function openSuggestedLevels() {
+  let data = await api.get('/api/reorder');
+  const chosen = new Set(data.rows.filter((r) => r.differs).map((r) => r.part_id));
+  const intro = h('div');
+  const msg = h('div');
+  const safety = h('input', { class: 'input', type: 'number', min: '0', max: '365', step: '1', inputmode: 'numeric',
+    style: { width: '90px' }, value: String(data.safety_days), 'aria-label': 'Safety days' });
+  const applyBtn = button('Use suggested levels', { kind: 'primary', onClick: apply });
+  const table = dataTable({
+    columns: [
+      { key: 'pick', label: '', render: (r) => r.suggested_min_level === null ? '' : h('input', {
+        type: 'checkbox', checked: chosen.has(r.part_id), 'aria-label': `Use the suggestion for ${r.part_no}`,
+        onClick: (e) => e.stopPropagation(),
+        onChange: (e) => { if (e.target.checked) chosen.add(r.part_id); else chosen.delete(r.part_id); refreshButton(); },
+      }) },
+      { key: 'part_no', label: 'Part', render: (r) => h('div', {}, h('div', { class: 'cell-main nowrap', text: r.part_no }), h('div', { class: 'cell-sub', text: r.part_name })) },
+      { key: 'source', label: 'Comes from', render: (r) => r.source || '—' },
+      { key: 'lead_days', label: 'Delivery days', align: 'num', sortValue: (r) => r.lead_days ?? -1,
+        render: (r) => (r.lead_days === null ? h('span', { class: 'muted', text: 'not set' }) : String(r.lead_days)) },
+      { key: 'per_day', label: 'Use a day', align: 'num', render: (r) => `${num(r.per_day)} ${r.unit}` },
+      { key: 'min_level', label: 'Low now', align: 'num', render: (r) => num(r.min_level) },
+      { key: 'critical_level', label: 'Critical now', align: 'num', render: (r) => num(r.critical_level) },
+      { key: 'suggested_min_level', label: 'Suggested low', align: 'num', sortValue: (r) => r.suggested_min_level ?? -1,
+        render: (r) => (r.suggested_min_level === null ? '—' : h('strong', { text: num(r.suggested_min_level) })) },
+      { key: 'suggested_critical_level', label: 'Suggested critical', align: 'num', sortValue: (r) => r.suggested_critical_level ?? -1,
+        render: (r) => (r.suggested_critical_level === null ? '—' : h('strong', { text: num(r.suggested_critical_level) })) },
+    ],
+    rows: data.rows,
+    rowKey: (r) => r.part_id,
+    rowClass: (r) => (r.suggested_min_level === null || !r.differs ? 'dim' : ''),
+    sort: { key: 'part_no', dir: 1 },
+    empty: () => emptyState('Nothing to suggest yet', 'Give a set its "Sets a month" in Production Planning → Sets.'),
+  });
+
+  function showIntro() {
+    const plans = data.sets.map((s) => `${s.code}: ${num(s.monthly_plan)} sets a month`).join(', ');
+    const noDays = data.rows.filter((r) => r.lead_days === null).length;
+    intro.replaceChildren(
+      data.sets.length
+        ? strip('info', `Based on ${plans} (a month counted as ${data.days_per_month} days). Critical = enough stock for the delivery days; `
+          + `below it, stock runs out before a new order arrives. Low = the delivery days plus the safety days: order at this point.`)
+        : strip('warning', 'No set has a monthly plan yet. Add "Sets a month" to a set in Production Planning → Sets.'),
+      noDays ? strip('warning', `${noDays} ${noDays === 1 ? 'part has' : 'parts have'} no delivery days yet: set them in Part Master to get a suggestion.`) : null,
+    );
+  }
+  function refreshButton() {
+    const n = [...chosen].filter((id) => data.rows.some((r) => r.part_id === id && r.suggested_min_level !== null)).length;
+    applyBtn.textContent = n ? `Use suggested levels for ${n} ${n === 1 ? 'part' : 'parts'}` : 'Use suggested levels';
+    applyBtn.disabled = n === 0;
+  }
+  function show(next) {
+    data = next;
+    for (const id of [...chosen]) if (!data.rows.some((r) => r.part_id === id && r.differs)) chosen.delete(id);
+    safety.value = String(data.safety_days);
+    showIntro();
+    table.setRows(data.rows);
+    refreshButton();
+  }
+
+  async function saveSafety() {
+    msg.replaceChildren();
+    const days = Number(safety.value);
+    if (!Number.isInteger(days) || days < 0 || days > 365) return msg.replaceChildren(strip('error', 'Safety days must be a whole number from 0 to 365.'));
+    try {
+      const next = await api.put('/api/reorder/settings', { safety_days: days });
+      next.rows.filter((r) => r.differs).forEach((r) => chosen.add(r.part_id));
+      show(next);
+      toast(`Safety days set to ${days}`);
+    } catch (err) {
+      msg.replaceChildren(strip('error', err.message));
+    }
+  }
+
+  async function apply() {
+    msg.replaceChildren();
+    const ids = [...chosen];
+    if (!ids.length) return;
+    dlg.setBusy(true);
+    try {
+      const next = await api.post('/api/reorder/apply', { part_ids: ids });
+      chosen.clear();
+      show(next);
+      toast(next.applied ? `Levels updated for ${next.applied} ${next.applied === 1 ? 'part' : 'parts'}` : 'Those levels were already set');
+      notifyChanged('inventory');
+    } catch (err) {
+      msg.replaceChildren(strip('error', err.message));
+    } finally {
+      dlg.setBusy(false);
+      refreshButton();
+    }
+  }
+
+  const dlg = openDialog({
+    title: 'Suggested stock levels',
+    subtitle: 'From the monthly plan and each part’s delivery days',
+    size: 'xwide',
+    body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      intro,
+      h('div', { class: 'toolbar', style: { padding: 0 } },
+        h('label', { class: 'field-label', style: { margin: 0 }, text: 'Safety days (extra stock on top of the delivery time)' }),
+        safety, button('Save', { onClick: saveSafety })),
+      msg,
+      h('div', { class: 'card', style: { boxShadow: 'none' } }, h('div', { style: { maxHeight: '55vh', overflow: 'auto' } }, table.el))),
+    actions: [button('Close', { onClick: () => dlg.close() }), applyBtn],
+  });
+  show(data);
+}
+
 async function openHistory(row) {
   const txns = await api.get(`/api/inventory/transactions?part_id=${row.part_id}&limit=200`);
   const table = dataTable({
@@ -211,6 +321,7 @@ export async function render(root, params, query) {
             onDone: () => notifyChanged('inventory'),
           }),
       }) : null,
+      can.levels() ? button('Suggested levels', { iconName: 'sliders', onClick: () => openSuggestedLevels() }) : null,
       button('Export', { iconName: 'download', onClick: () => api.download('/api/inventory/export', 'inventory.xlsx') }),
       can.stockIn() ? button('Stock In', { kind: 'primary', iconName: 'stockIn', onClick: () => openStockIn() }) : null,
     ].filter(Boolean),

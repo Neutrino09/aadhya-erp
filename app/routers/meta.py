@@ -19,6 +19,7 @@ from ..services import dashboard
 from ..services.fields import ENTITIES, create_field, field_out, list_fields, update_field
 from ..services.inventory import TXN_LABELS
 from ..services.masters import DEFAULT_CATEGORIES, DEFAULT_UNITS, PARTY_TYPES
+from ..services.reorder import SOURCES
 
 router = APIRouter(prefix="/api", tags=["General"])
 
@@ -42,6 +43,7 @@ def meta(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db
         "party_types": PARTY_TYPES,
         "txn_types": TXN_LABELS if sees_money(user) else {**TXN_LABELS, "SALE": "Dispatch"},
         "entities": ENTITIES,
+        "sources": SOURCES,
     }
 
 

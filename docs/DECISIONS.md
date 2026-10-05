@@ -98,3 +98,11 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Delivery-time ranges are stored as the longer end, for safety (15-20 days = 20, 15-30 days = 30).
 - Option B: each part gets a Source (ACE, Indore, Madhya Pradesh, Bangalore, Outside) and Delivery days. From the monthly plan, the app suggests low and critical levels per part. A full vendor list (option C) comes later.
 - Load the T2 starter data online (python -m app.seed).
+
+## 6 Oct 2026 (suggested stock levels, option B; margin and apply rule decided by Aadish, the rest technical by Claude Code)
+- Each part has "Comes from" (Ace, Indore, Madhya Pradesh, Bangalore, Outside) and "Delivery days". Floor sees both. The sheet's codes are read as ACE = Ace, IN = Indore, OV-MP = Madhya Pradesh, OV-BLR = Bangalore, OV = Outside.
+- Each set has "Sets a month" (the plan). Daily use of a part = sets a month x the part's quantity in one set / 30. A month counts as 30 days because delivery days are calendar days. "1 month" in the sheet is read as 30 days.
+- Critical = daily use x delivery days (below it, stock runs out before an order arrives). Low = daily use x (delivery days + safety days). Safety days: 7 to start (Aadish), changed by the owner on the Suggested levels screen. Suggestions are rounded up to whole units.
+- The app only suggests; the owner applies them per part or all at once, and the server works them out again when applying. A level set by hand never changes without the owner.
+- Only the owner sees the Suggested levels screen, as only the owner sets levels.
+

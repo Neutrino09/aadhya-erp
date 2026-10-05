@@ -36,6 +36,9 @@ class PartIn(_Model):
     unit: str = Field(min_length=1, max_length=20)
     status: Status = "Active"
     extra: dict[str, Any] = Field(default_factory=dict)
+    # Left out of a request = unchanged; "" / null = cleared. Checked in services/reorder.py.
+    source: Optional[str] = Field(default=None, max_length=40)
+    lead_days: Optional[int] = Field(default=None, ge=0, le=365)
 
     @field_validator("part_no")
     @classmethod
@@ -140,6 +143,7 @@ class SetIn(_Model):
     name: str = Field(min_length=1, max_length=200)
     notes: str = Field(default="", max_length=2000)
     lines: list[SetLineIn] = Field(min_length=1)
+    monthly_plan: Optional[float] = Field(default=None, ge=0, le=1_000_000)  # left out = unchanged
 
     @field_validator("code")
     @classmethod
@@ -210,6 +214,11 @@ FIELD_LABELS = {
     "reference": "Reference",
     "min_level": "Low stock level",
     "critical_level": "Critical level",
+    "source": "Source",
+    "lead_days": "Delivery days",
+    "monthly_plan": "Sets a month",
+    "safety_days": "Safety days",
+    "part_ids": "Parts",
     "label": "Column name",
     "type": "Column type",
     "username": "User name",
@@ -254,3 +263,14 @@ class UserUpdate(_Model):
     full_name: str = Field(max_length=120)
     role: Literal["owner", "floor", "accounts", "viewer"]
     is_active: bool
+
+
+# ---------- suggested stock levels (services/reorder.py) ----------
+
+class ReorderSettingsIn(_Model):
+    safety_days: int = Field(ge=0, le=365)
+
+
+class ReorderApplyIn(_Model):
+    part_ids: list[int] = Field(min_length=1, max_length=5000)
+
