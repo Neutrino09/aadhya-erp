@@ -90,4 +90,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 ## 6 Oct 2026 (answers from Aadish)
 - Database passwords stay as they are for now, even though they were typed in the chat; Aadish will clear the chat log himself. deploy/fill-app-spec.sh is there for when they are changed.
 - In the vendor sheet, "1.0" as the delivery time for Plates 01 to 03 (AM10304, AM10001, AM10002) means 1 day.
-- "15-20" without a unit (air vent AP10002, lens cover AP10003) means 15 to 20 days.
+- "15-20" without a unit (air vent AP10002, lens cover AP10003) means 15 to 20 days.- ACE and IN (Indore) parts: delivery time 1 day.
+- OV-BLR means Bangalore. WF10002 (AC duct cover fabric) comes from the same Bangalore supplier as WF10001 (top carpet), 15 to 20 days.
+- Floor may see a part's source and delivery time (it is not money).
+- T2 volume: about 250-300 sets (LH + RH); the period is still to be confirmed (OPEN_QUESTIONS.md).
