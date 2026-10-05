@@ -29,6 +29,7 @@ from psycopg import sql
 from sqlalchemy.engine import make_url
 
 from . import database
+from . import db_roles
 from .config import DATA_DIR, settings
 from .database import is_sqlite
 
@@ -185,6 +186,9 @@ def _replace_pg(url: str, dump: Path) -> None:
                 conn.execute(sql.SQL("DROP FUNCTION IF EXISTS {} CASCADE").format(sql.SQL(signature)))
     except psycopg.errors.LockNotAvailable:
         raise SystemExit("The database is in use. Stop the app first, then run the restore again.") from None
+    except psycopg.errors.InsufficientPrivilege:
+        raise SystemExit("A restore needs the database's owner login: set MIGRATION_DATABASE_URL to it "
+                         "(the app's own login can't replace tables). Nothing was changed.") from None
     args, env = _pg_args(url)
     cmd = [_pg_tool("pg_restore"), *args, "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", str(dump)]
     result = _run(cmd, env)
@@ -286,7 +290,12 @@ def restore(backup_file: Path, url: str | None = None, safety_dir: Path | None =
     The app must be stopped. PostgreSQL: the previous data is saved as a backup file first, and put back
     automatically if loading the backup fails. SQLite: the old files are moved aside.
     """
-    url = url or settings.migration_database_url or settings.require_database_url()
+    if url is None:
+        app_url = settings.require_database_url()
+        url = settings.migration_database_url or app_url
+        if not is_sqlite(url) and not db_roles.same_database(url, app_url):  # never restore into another database
+            raise SystemExit(f"MIGRATION_DATABASE_URL ({db_roles.where(url)}) and DATABASE_URL ({db_roles.where(app_url)}) "
+                             "point at different databases. Fix .env first; nothing was changed.")
     backup_file = backup_file.expanduser().resolve()
     if not backup_file.is_file():
         raise SystemExit(f"Backup file not found: {backup_file}")
@@ -330,6 +339,11 @@ def _record_restore(url: str, backup_file: Path, aside: Path) -> None:
         engine.dispose()
 
 
+def database_name(url: str) -> str:
+    """Which database a restore would replace, in plain words."""
+    return f"the SQLite file {_sqlite_path(url)}" if is_sqlite(url) else db_roles.where(url)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m app.backup", description="Back up or restore the Aadhya ERP database.")
     parser.add_argument("--dir", type=Path, default=DATA_DIR / "backups", help="folder for backups (default: data/backups)")
@@ -339,8 +353,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.restore:
+        target = settings.migration_database_url or settings.require_database_url()
         if not args.yes:
-            answer = input(f"Replace the current data with {args.restore.name}? The current data is kept aside. Type YES: ")
+            answer = input(f"Replace the data in {database_name(target)} with {args.restore.name}? "
+                           "The current data is kept aside. Type YES: ")
             if answer.strip() != "YES":
                 print("Nothing changed.")
                 return

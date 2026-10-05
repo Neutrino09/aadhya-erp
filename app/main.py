@@ -34,15 +34,30 @@ log = logging.getLogger("aadhya")
 async def lifespan(_app: FastAPI):
     if database.state.engine is None:
         database.configure(settings.require_database_url())
+    owner_url = settings.migration_database_url
+    if owner_url and settings.cookie_secure and db_roles.separate_logins(owner_url, database.state.url):
+        # Online, the owner login belongs only in the upgrade step (pre-deploy job), never in the running app:
+        # whoever held the app process could otherwise switch the audit trail's guard off.
+        raise database.DatabaseUnavailable(
+            "MIGRATION_DATABASE_URL is set for the running app. Online it belongs only in the upgrade step "
+            "(python -m app.prepare_db, the pre-deploy job). Remove it from the web service's settings and deploy again."
+        )
     try:
-        if settings.migration_database_url:  # the owner login is here: upgrade with it, then set the app's rights
-            db_roles.prepare(settings.migration_database_url, database.state.url)
+        if owner_url:  # the owner login is here (the Mac or a test): upgrade with it, then set the app's rights
+            db_roles.prepare(owner_url, database.state.url)
         else:  # one login (the Mac), or online where a separate step already upgraded (app/db_roles.py)
             migrate.upgrade(database.state.url)
     except OperationalError as exc:  # server off, wrong password, missing database: say so in plain words
         raise database.DatabaseUnavailable(database.explain(database.state.url, exc)) from None
+    except db_roles.RoleProblem as problem:
+        raise database.DatabaseUnavailable(str(problem)) from None
     except ProgrammingError as exc:
         if "permission denied" in str(exc).lower() or "must be owner" in str(exc).lower():
+            if owner_url:  # the owner login itself can't create tables
+                raise database.DatabaseUnavailable(
+                    "The owner login in MIGRATION_DATABASE_URL isn't allowed to create tables. As the database "
+                    "administrator run once: GRANT USAGE, CREATE ON SCHEMA public TO <owner login>;"
+                ) from None
             raise database.DatabaseUnavailable(
                 "The database needs an upgrade, and the app's own login isn't allowed to do it. "
                 "Run the upgrade step with the owner login first: python -m app.prepare_db"

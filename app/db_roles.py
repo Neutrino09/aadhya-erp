@@ -5,7 +5,10 @@
     app login     what the running app uses (DATABASE_URL). It can read and change the business data,
                   but on audit_log it can only add and read: no UPDATE, DELETE or TRUNCATE. It owns
                   nothing, so it can't switch the audit trail's guard (the triggers) off, change
-                  tables or drop them. alembic_version is read-only to it.
+                  tables or drop them. alembic_version is read-only to it. It must not be a superuser, create logins,
+                  belong to the owner login or be able to create objects: grant_app_login refuses it.
+                  (A table added later that needs the same protection as audit_log needs its own REVOKE
+                  here: the default privileges give new tables UPDATE and DELETE.)
 
 Online (DigitalOcean) the upgrade runs as its own step before each deploy, with the owner login:
 
@@ -37,9 +40,26 @@ def username(url: str) -> str:
     return make_url(url).username or ""
 
 
+def same_database(a: str, b: str) -> bool:
+    """Both URLs point at the same server and database (the logins may differ)."""
+    ua, ub = make_url(a), make_url(b)
+    return (ua.host or "localhost", ua.port or 5432, ua.database) == (ub.host or "localhost", ub.port or 5432, ub.database)
+
+
+def where(url: str) -> str:
+    u = make_url(url)
+    return f"database '{u.database}' on {u.host or 'localhost'}"
+
+
 def separate_logins(owner_url: str, app_url: str) -> bool:
     """True when the app uses its own login, different from the owner's (PostgreSQL only)."""
     return bool(owner_url and app_url) and not owner_url.startswith("sqlite") and username(owner_url) != username(app_url)
+
+
+def check_same_database(owner_url: str, app_url: str) -> None:
+    if not same_database(owner_url, app_url):
+        raise RoleProblem(f"MIGRATION_DATABASE_URL ({where(owner_url)}) and DATABASE_URL ({where(app_url)}) point at "
+                          "different databases. They must be the same database with two logins.")
 
 
 def _libpq(url: str) -> str:
@@ -61,6 +81,15 @@ def grant_app_login(owner_url: str, app_user: str) -> None:
             raise RoleProblem(f"The app login '{app_user}' owns {owned} tables, so it could switch the audit "
                               "trail's guard off. Use a separate login for the app (see app/db_roles.py).")
         dbname = conn.execute("SELECT current_database()").fetchone()[0]
+        # Nobody but the owner may create objects in this database. Granted to PUBLIC by default before
+        # PostgreSQL 15 (and kept in databases upgraded from older versions); taking it from PUBLIC needs the
+        # schema's or database's owner, so try, and check the result below either way.
+        for statement in ("REVOKE CREATE ON SCHEMA public FROM PUBLIC", f"REVOKE CREATE ON DATABASE {sql.Identifier(dbname).as_string(conn)} FROM PUBLIC"):
+            try:
+                with conn.transaction():
+                    conn.execute(statement)
+            except psycopg.errors.InsufficientPrivilege:
+                pass
         for statement in (
             sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(dbname), role),
             sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role),
@@ -76,11 +105,31 @@ def grant_app_login(owner_url: str, app_user: str) -> None:
             sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO {}").format(role),
         ):
             conn.execute(statement)
+        _check_app_login(conn, app_user, dbname)
         conn.commit()
+
+
+def _check_app_login(conn, app_user: str, dbname: str) -> None:
+    """Refuse an app login that could get round the guard, however the server created it."""
+    flags = conn.execute(
+        "SELECT rolsuper, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = %s", (app_user,)
+    ).fetchone()
+    problems = [name for name, on in zip(("superuser", "may create logins", "bypasses row security"), flags) if on]
+    if conn.execute("SELECT pg_has_role(%s, current_user, 'MEMBER')", (app_user,)).fetchone()[0]:
+        problems.append("is a member of the owner login (could switch to it)")
+    if conn.execute("SELECT has_schema_privilege(%s, 'public', 'CREATE')", (app_user,)).fetchone()[0]:
+        problems.append("may create objects in schema public")
+    if conn.execute("SELECT has_database_privilege(%s, %s, 'CREATE')", (app_user, dbname)).fetchone()[0]:
+        problems.append("may create schemas in the database")
+    if problems:
+        raise RoleProblem(f"The app login '{app_user}' {'; '.join(problems)}. Remove that (as the database administrator), "
+                          "then run this again: otherwise it could get round the audit trail's guard.")
 
 
 def prepare(owner_url: str, app_url: str) -> None:
     """Upgrade the database with the owner login, then set the app login's rights."""
+    if separate_logins(owner_url, app_url):
+        check_same_database(owner_url, app_url)
     migrate.upgrade(owner_url)
     if separate_logins(owner_url, app_url):
         grant_app_login(owner_url, username(app_url))

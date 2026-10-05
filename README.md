@@ -214,7 +214,7 @@ is and set `DATABASE_URL` in the other computer's `.env` to point at it.
 | `COMPANY_NAME` | Name in the top bar |
 | `DATABASE_URL` | The PostgreSQL connection. Written by the first start; normally leave it alone |
 | `AUTO_SEED` | Load the T2 starter data when the database is empty (`true`/`false`) |
-| `MIGRATION_DATABASE_URL` | Online only: the owner login, for upgrades and restores. The app's own login (`DATABASE_URL`) can then only add to the audit trail. Upgrade step: `python -m app.prepare_db`. Empty on the Mac |
+| `MIGRATION_DATABASE_URL` | Online only: the owner login, for the upgrade step (`python -m app.prepare_db`) and restores. Only on that step, never on the running app, which refuses to start online with it. The app's own login (`DATABASE_URL`) can then only add to the audit trail. Empty on the Mac. See docs/DEPLOY_DIGITALOCEAN.md |
 | `SESSION_IDLE_DAYS`, `SESSION_MAX_DAYS` | A login lasts 14 days without use and 30 days at most, then the person logs in again |
 | `COOKIE_SECURE` | `true` once the app is online behind HTTPS; `false` on the Mac |
 | `PG_BIN_DIR` | Only if backups can't find `pg_dump`: the `bin` folder of your PostgreSQL install |
