@@ -24,10 +24,15 @@ so the same steps can be repeated or checked later.
    ```
    `python -m app.prepare_db` checks the same things and refuses to go on if any is true.
 4. The doadmin password is never put into App Platform. It is for one-off administrator work only.
-5. Trusted sources: the App (added when the app is created). Add the Mac's address only while doing a
-   restore from the Mac, and remove it afterwards.
+5. Trusted sources (database → Network Access, or Settings → Trusted sources): the app `aadhya-erp`, added
+   by hand after the app exists. Linking the database in the app spec did not add it (5 Oct 2026); without it
+   the upgrade step fails with "server closed the connection unexpectedly". Add the Mac's address only for
+   administrator work or a restore from the Mac, and remove it afterwards.
 
-## 2. App (Apps → Create → GitHub → Neutrino09/aadhya-erp, branch main, Dockerfile)
+## 2. App (Create → App Platform → Git repository, GitHub → Neutrino09/aadhya-erp, branch main)
+The create screens are a form: skip their database offer (dev database or attaching aadhya-db would hand
+over doadmin), create the app with the defaults, then Settings → App Spec → Edit and paste
+`deploy/digitalocean-app-spec.yaml` with the two passwords filled in. Everything below is in that file.
 - **Job, kind PRE_DEPLOY**, run command `python -m app.prepare_db`. Component-level (not app-level)
   settings, both encrypted:
   - `MIGRATION_DATABASE_URL` = the aadhya_owner connection string
@@ -44,7 +49,8 @@ so the same steps can be repeated or checked later.
     login in the running app would let anyone who took it over switch the audit trail's guard off.
   - Connect to the database directly (not through a DigitalOcean connection pool).
 - Domain: add `erp.aadhyashaktitechnocraft.com`. App Platform shows a CNAME target; add it at GoDaddy:
-  type CNAME, name `erp`, value = that target. Nothing else at GoDaddy changes (the Google Workspace
+  type CNAME, name `erp`, value = that target without `https://` (on 5 Oct 2026:
+  `aadhya-app-grt2y.ondigitalocean.app`). Nothing else at GoDaddy changes (the Google Workspace
   email records stay as they are). App Platform then issues the HTTPS certificate itself.
 
 ## 3. First start

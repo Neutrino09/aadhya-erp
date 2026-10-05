@@ -1,0 +1,72 @@
+# Aadhya ERP on DigitalOcean App Platform (docs/DEPLOY_DIGITALOCEAN.md, step 2).
+# Paste into the app's Settings → App Spec → Edit. Before you click Save, replace OWNERPASSWORD (once)
+# and APPPASSWORD (twice) with the real passwords, in the DigitalOcean screen only, never in this file.
+# DigitalOcean encrypts every value marked "type: SECRET" when it saves.
+name: aadhya-erp
+region: blr
+domains:
+  - domain: erp.aadhyashaktitechnocraft.com
+    type: PRIMARY
+databases:
+  # Links the app to the database. It did NOT add the app to the database's Trusted sources on
+  # 5 Oct 2026: add the app there by hand (docs/DEPLOY_DIGITALOCEAN.md). The app does not use the
+  # ${aadhya-db.DATABASE_URL} value this would offer (that would be doadmin).
+  - name: aadhya-db
+    engine: PG
+    production: true
+    cluster_name: aadhya-db
+    db_name: aadhya
+    db_user: aadhya_app
+jobs:
+  - name: prepare-db
+    kind: PRE_DEPLOY
+    github:
+      repo: Neutrino09/aadhya-erp
+      branch: main
+      deploy_on_push: true
+    dockerfile_path: Dockerfile
+    run_command: python -m app.prepare_db
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    instance_count: 1
+    envs:
+      - key: MIGRATION_DATABASE_URL
+        scope: RUN_TIME
+        type: SECRET
+        value: 'postgresql://aadhya_owner:OWNERPASSWORD@aadhya-db-do-user-45645209-0.k.db.ondigitalocean.com:25060/aadhya?sslmode=require'
+      - key: DATABASE_URL
+        scope: RUN_TIME
+        type: SECRET
+        value: 'postgresql://aadhya_app:APPPASSWORD@aadhya-db-do-user-45645209-0.k.db.ondigitalocean.com:25060/aadhya?sslmode=require'
+      - key: AUTO_SEED
+        scope: RUN_TIME
+        value: "false"
+services:
+  - name: web
+    github:
+      repo: Neutrino09/aadhya-erp
+      branch: main
+      deploy_on_push: true
+    dockerfile_path: Dockerfile
+    http_port: 8000
+    instance_size_slug: apps-s-1vcpu-1gb
+    instance_count: 1
+    health_check:
+      http_path: /api/health
+    envs:
+      # Never add MIGRATION_DATABASE_URL here: the app refuses to start online if it finds it.
+      - key: DATABASE_URL
+        scope: RUN_TIME
+        type: SECRET
+        value: 'postgresql://aadhya_app:APPPASSWORD@aadhya-db-do-user-45645209-0.k.db.ondigitalocean.com:25060/aadhya?sslmode=require'
+      - key: COOKIE_SECURE
+        scope: RUN_TIME
+        value: "true"
+      - key: FORWARDED_ALLOW_IPS
+        scope: RUN_TIME
+        value: "*"
+      - key: AUTO_SEED
+        scope: RUN_TIME
+        value: "false"
+      - key: COMPANY_NAME
+        scope: RUN_TIME
+        value: Aadhya
