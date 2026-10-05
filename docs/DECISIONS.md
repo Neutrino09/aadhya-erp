@@ -119,7 +119,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Floor seeing "Sets a month": Aadish doesn't mind either way (6 Oct 2026), so it stays hidden from Floor as built.
 
 ## 6 Oct 2026 (new look: "space terminal"; asked for by Aadish, design choices by Claude Code)
-- Dark theme by default: deep-space background with a faint starfield, amber for main buttons and the active menu or tab (like a Bloomberg terminal), cyan for links and data, even-width (monospace) numbers in tables and tiles, a live clock in the top bar.
+- First a dark "space" theme; the same day Aadish shared a Bloomberg Launchpad screenshot ("make something like this"), so the default became a Bloomberg-terminal look: a blue desktop, black panels with amber title bars and window buttons, red menu tabs with the current page lit amber, yellow entry boxes (always clear where to type), part numbers in yellow like tickers, amber column headings, solid colour blocks for Low (yellow), Critical (orange) and Out of stock (red), even-width numbers, a live clock. All text pairs checked at 4.6:1 or better.
 - Nothing about how the app works changed: the same words, layouts, buttons and steps. Only the stylesheet, a tiny theme script (js/theme.js) and the clock and screen switch in the menu are new.
 - No text is turned into capitals: mixed case is easier to read for the floor and accounts staff, and the browser check reads screen text (a capitalised "SALES" would slip past a check for "Sales").
 - The earlier light look stays available as "Bright screen (for daylight)" in the user menu, chosen per device (kept in that browser). A dark screen can be hard to read in a sunny workshop.
