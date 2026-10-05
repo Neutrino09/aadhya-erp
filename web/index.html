@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#04070d">
   <title>Aadhya ERP</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a6ed1'/%3E%3Ctext x='16' y='22' font-family='Segoe UI,Arial' font-size='17' font-weight='700' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffab2e'/%3E%3Ctext x='16' y='22' font-family='Segoe UI,Arial' font-size='17' font-weight='700' fill='%231b1204' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="signed-out">
@@ -20,6 +22,7 @@
     <div class="shell-right">
       <span class="live" id="live" title="Connection to the server"><span class="live-dot"></span><span>Live</span></span>
       <span id="today"></span>
+      <span id="clock" aria-label="Time now"></span>
       <span id="version"></span>
       <span id="user-slot"></span>
     </div>

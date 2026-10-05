@@ -159,6 +159,18 @@ document.addEventListener('aadhya:net', (e) => {
   live.querySelector('span:last-child').textContent = e.detail.online ? 'Live' : 'Offline';
 });
 document.getElementById('today').textContent = date(new Date().toISOString().slice(0, 10));
+const clock = document.getElementById('clock');
+const tick = () => { clock.textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }); };
+tick();
+setInterval(tick, 10000);
+
+// Dark (default) or bright screen, per device (js/theme.js sets it before the page draws).
+const isBright = () => document.documentElement.getAttribute('data-theme') === 'light';
+function setBright(bright) {
+  if (bright) document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+  try { localStorage.setItem('aadhya-theme', bright ? 'light' : 'dark'); } catch { /* storage blocked: this visit only */ }
+}
 
 const ROLE_LABELS = { owner: 'Owner', floor: 'Floor', accounts: 'Accounts', viewer: 'Viewer' };
 
@@ -172,6 +184,9 @@ function userMenu(user) {
     user.role === 'owner' ? { label: 'Users', icon: 'party', onClick: () => { location.hash = '#/users'; } } : null,
     user.role === 'owner' ? { label: 'Audit trail', icon: 'history', onClick: () => { location.hash = '#/audit'; } } : null,
     { label: 'Change password', icon: 'edit', onClick: () => openPasswordDialog() },
+    isBright()
+      ? { label: 'Dark screen', icon: 'moon', onClick: () => setBright(false) }
+      : { label: 'Bright screen (for daylight)', icon: 'sun', onClick: () => setBright(true) },
     { label: 'Log out', icon: 'power', onClick: logOut },
   ].filter(Boolean)));
   return btn;

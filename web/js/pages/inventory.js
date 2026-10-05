@@ -194,13 +194,13 @@ async function openSuggestedLevels() {
   function showIntro() {
     const plans = data.sets.map((s) => `${s.code}: ${num(s.monthly_plan)} sets a month`).join(', ');
     const noDays = data.rows.filter((r) => r.lead_days === null).length;
-    intro.replaceChildren(
+    intro.replaceChildren(...[  // DOM replaceChildren would print an empty slot as the word "null"
       data.sets.length
         ? strip('info', `Based on ${plans} (a month counted as ${data.days_per_month} days). Critical = enough stock for the delivery days; `
           + `below it, stock runs out before a new order arrives. Low = the delivery days plus the safety days: order at this point.`)
         : strip('warning', 'No set has a monthly plan yet. Add "Sets a month" to a set in Production Planning → Sets.'),
       noDays ? strip('warning', `${noDays} ${noDays === 1 ? 'part has' : 'parts have'} no delivery days yet: set them in Part Master to get a suggestion.`) : null,
-    );
+    ].filter(Boolean));
   }
   function refreshButton() {
     const n = [...chosen].filter((id) => data.rows.some((r) => r.part_id === id && r.differs)).length;
@@ -267,7 +267,7 @@ async function openSuggestedLevels() {
   const dlg = openDialog({
     title: 'Suggested stock levels',
     subtitle: 'From the monthly plan and each part’s delivery days',
-    size: 'xwide',
+    size: 'xxwide',  // nine columns: the suggested levels on the right must fit on a laptop
     body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       intro,
       h('div', { class: 'toolbar', style: { padding: 0 } },

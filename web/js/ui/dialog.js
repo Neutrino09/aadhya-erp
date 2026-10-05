@@ -20,7 +20,7 @@ function trapFocus(event, dialog) {
 }
 
 /**
- * openDialog({ title, subtitle, size: ''|'wide'|'xwide', body: Node, actions: Node[], left: Node, onClose })
+ * openDialog({ title, subtitle, size: ''|'wide'|'xwide'|'xxwide', body: Node, actions: Node[], left: Node, onClose })
  * Returns { close, body, foot, setBusy }.
  */
 export function openDialog({ title, subtitle, size = '', body, actions = [], left, onClose, closeOnEscape = true }) {

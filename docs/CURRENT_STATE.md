@@ -12,6 +12,7 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
 - Sets: create, edit, deactivate. T2-SET = 1 x AS-60110 (LH) + 1 x AS-60111 (RH).
 - "Insufficient Stock" blocks anything that would go negative.
 - Phone layout for the floor person, desktop-first for accounts. Indian number format.
+- Look (6 Oct 2026): dark "space terminal" theme by default; the earlier light look as "Bright screen" in the user menu, per device (web/css/app.css tokens, web/js/theme.js).
 
 ## Architecture
 - FastAPI, SQLAlchemy 2, Alembic (0001 initial, 0002 item sets; run on start), PostgreSQL 16, psycopg 3.

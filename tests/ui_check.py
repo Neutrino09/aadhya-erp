@@ -499,6 +499,7 @@ async def main():
             cells = await al_row.locator("td").all_inner_texts()
             assert "500" in cells and "617" in cells, cells  # 250 x 2 / 30 a day: exactly 500 for 30 days, 616.7 -> 617
             assert await sug.locator(".strip.warning", has_text="no delivery days").count() == 1
+            assert "null" not in await sug.inner_text()  # an empty slot must not print as the word "null"
             assert await al_row.get_by_label("Use the suggestion for AL10001").is_checked()
             await sug.locator("button:has-text('Use suggested levels for 1 part')").click()
             replace = pg.locator(".dialog", has=pg.locator(".dialog-title", has_text="Replace the levels of 1 part?"))
@@ -695,6 +696,20 @@ async def main():
             await pg.get_by_label("To date").fill("")
             await pill_is("100+ entries")
             ok(f"Audit trail: search, area and date filters work; 'Show older' loads the rest ({await pill.inner_text()})")
+
+            # ---- Screen: dark by default; "Bright screen" switches to the light theme and stays after a reload
+            theme = "() => document.documentElement.getAttribute('data-theme')"
+            assert await pg.evaluate(theme) is None
+            await pg.click(".user-btn")
+            await pg.click(".popmenu button:has-text('Bright screen')")
+            assert await pg.evaluate(theme) == "light"
+            await pg.reload()
+            await pg.locator(".user-btn").wait_for()
+            assert await pg.evaluate(theme) == "light"
+            await pg.click(".user-btn")
+            await pg.click(".popmenu button:has-text('Dark screen')")
+            assert await pg.evaluate(theme) is None
+            ok("Screen: dark by default; Bright screen is kept after a reload; Dark screen switches back")
 
             # 409s are the expected refusals above (duplicate Part No., sale beyond stock);
             # 401s are the login screen asking who you are (before logging in, the wrong password)

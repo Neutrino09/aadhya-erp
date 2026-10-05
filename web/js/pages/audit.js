@@ -112,8 +112,13 @@ export async function render(root) {
     count.textContent = `${entries.length}${more ? '+' : ''} entries`;
   }
 
+  let ticket = 0;
   async function load(older = false) {
-    show(await api.get(query(older)), older);
+    // Answers can arrive out of order (setting From date, then To date, sends two requests; the bigger answer is
+    // slower): only the newest request's answer is shown, like the production check does.
+    const mine = ++ticket;
+    const page = await api.get(query(older));
+    if (mine === ticket) show(page, older);
   }
 
   show(first, false);

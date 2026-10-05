@@ -117,3 +117,11 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - Using suggested levels asks first when a chosen part already has levels. The levels are worked out again at that moment: if the plan or a delivery time changed meanwhile, the new numbers are used and shown.
 - An item that can't be produced (inactive, or its part inactive) adds nothing to the suggestions, even inside a planned set.
 - Floor seeing "Sets a month": Aadish doesn't mind either way (6 Oct 2026), so it stays hidden from Floor as built.
+
+## 6 Oct 2026 (new look: "space terminal"; asked for by Aadish, design choices by Claude Code)
+- Dark theme by default: deep-space background with a faint starfield, amber for main buttons and the active menu or tab (like a Bloomberg terminal), cyan for links and data, even-width (monospace) numbers in tables and tiles, a live clock in the top bar.
+- Nothing about how the app works changed: the same words, layouts, buttons and steps. Only the stylesheet, a tiny theme script (js/theme.js) and the clock and screen switch in the menu are new.
+- No text is turned into capitals: mixed case is easier to read for the floor and accounts staff, and the browser check reads screen text (a capitalised "SALES" would slip past a check for "Sales").
+- The earlier light look stays available as "Bright screen (for daylight)" in the user menu, chosen per device (kept in that browser). A dark screen can be hard to read in a sunny workshop.
+- Status colours keep their meaning in both themes: green in stock, yellow low, orange critical, red out of stock.
+
