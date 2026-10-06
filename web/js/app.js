@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { session } from './session.js';
 import { store } from './store.js';
 import { h, icon, strip, button } from './ui/dom.js';
-import { date } from './ui/format.js';
+import { date, todayIso } from './ui/format.js';
 import { openPopMenu } from './ui/popmenu.js';
 import { openPartForm } from './pages/parts.js';
 import { openPartyForm } from './pages/parties.js';
@@ -158,9 +158,11 @@ document.addEventListener('aadhya:net', (e) => {
   live.classList.toggle('offline', !e.detail.online);
   live.querySelector('span:last-child').textContent = e.detail.online ? 'Live' : 'Offline';
 });
-document.getElementById('today').textContent = date(new Date().toISOString().slice(0, 10));
 const clock = document.getElementById('clock');
-const tick = () => { clock.textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }); };
+const tick = () => {
+  document.getElementById('today').textContent = date(todayIso());  // the local date, so it rolls over at midnight
+  clock.textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+};
 tick();
 setInterval(tick, 10000);
 

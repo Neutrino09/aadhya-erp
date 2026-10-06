@@ -47,7 +47,10 @@ export function openImportDialog({ title, endpoint, help, options = [], summary,
     }
     const params = { dry_run: String(dryRun) };
     opts.forEach((o) => { params[o.key] = String(o.box.checked); });
+    // While the file is checked or imported, it and the options can't change: an answer is always for the file shown.
+    const lock = (on) => { file.disabled = on; opts.forEach((o) => { o.box.disabled = on; }); };
     dlg.setBusy(true);
+    lock(true);
     try {
       const res = await api.upload(endpoint, chosen, params);
       if (res.error_count) {
@@ -86,6 +89,7 @@ export function openImportDialog({ title, endpoint, help, options = [], summary,
     } catch (err) {
       result.replaceChildren(strip('error', err.message));
     } finally {
+      lock(false);
       dlg.setBusy(false);
     }
   }

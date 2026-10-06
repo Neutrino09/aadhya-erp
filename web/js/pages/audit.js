@@ -117,6 +117,7 @@ export async function render(root) {
     // Answers can arrive out of order (setting From date, then To date, sends two requests; the bigger answer is
     // slower): only the newest request's answer is shown, like the production check does.
     const mine = ++ticket;
+    if (!older) moreBtn.hidden = true;  // "Show older" belongs to the list being replaced: back when the new one is in
     const page = await api.get(query(older));
     if (mine === ticket) show(page, older);
   }

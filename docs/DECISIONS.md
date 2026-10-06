@@ -124,4 +124,6 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - No text is turned into capitals: mixed case is easier to read for the floor and accounts staff, and the browser check reads screen text (a capitalised "SALES" would slip past a check for "Sales").
 - The earlier light look stays available as "Bright screen (for daylight)" in the user menu, chosen per device (kept in that browser). A dark screen can be hard to read in a sunny workshop.
 - Status colours keep their meaning in both themes: green in stock, yellow low, orange critical, red out of stock.
+- Aadish didn't like the Bloomberg look ("the orange looks sooo ugly"), then showed his own terminal as the colours he likes. The default became a terminal look: black, phosphor green for main buttons, the current page and part numbers, yellow for Low, pink-red for Critical, red for Out of stock, grey for secondary text, even-width (monospace) letters everywhere. No orange in the dark look. Bright screen keeps the earlier light look; printing always uses it.
+- From the reviewer (6 Oct 2026): the top-bar date follows the local clock and rolls over at midnight; 00:05 not 24:05; the date, clock and version hide below 960 px so the bar fits tablets; Delete buttons stay red; imports lock the chosen file while it is checked; the audit trail's "Show older" waits for a new filter's list.
 
