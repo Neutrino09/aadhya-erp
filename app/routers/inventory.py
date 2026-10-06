@@ -44,35 +44,38 @@ def _floor_level_differs(raw, stored) -> bool:
         return True
 
 
-def _row(db: Session, part_id: int) -> dict:
+def _row(db: Session, part_id: int, user: CurrentUser) -> dict:
     part = db.execute(
         select(Part).where(Part.id == part_id).options(selectinload(Part.inventory)).execution_options(
             populate_existing=True
         )
     ).scalar_one()
-    return inventory_row(part, part.inventory)
+    return inventory_row(part, part.inventory, money=sees_money(user))
 
 
 @router.get("", dependencies=[Depends(ANYONE)])
-def list_inventory(include_inactive: bool = False, db: Session = Depends(get_db)):
+def list_inventory(include_inactive: bool = False, user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     stmt = select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id)
     if not include_inactive:
         stmt = stmt.where(Part.status == ACTIVE)
     rows = db.execute(stmt.order_by(Part.part_no_key)).all()
-    return [inventory_row(part, inv) for part, inv in rows]
+    money = sees_money(user)
+    return [inventory_row(part, inv, money=money) for part, inv in rows]
 
 
 @router.get("/transactions", dependencies=[Depends(ANYONE)])
 def list_transactions(
     part_id: Optional[int] = None,
     limit: int = Query(100, ge=1, le=1000),
+    user: CurrentUser = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     stmt = select(StockTransaction).options(selectinload(StockTransaction.part))
     if part_id is not None:
         stmt = stmt.where(StockTransaction.part_id == part_id)
     txns = db.execute(stmt.order_by(StockTransaction.id.desc()).limit(limit)).scalars()
-    return [txn_out(t) for t in txns]
+    money = sees_money(user)
+    return [txn_out(t, money=money) for t in txns]
 
 
 @router.post("/receipt", status_code=201, dependencies=[Depends(STOCK_IN)])
@@ -101,11 +104,14 @@ def stock_in(
                        "rate": None if body.rate is None else q4(body.rate), "reference": body.reference,
                        "doc_date": doc_date, "balance_after": row.qty_on_hand, "note": body.note})
     db.commit()
-    return _row(db, body.part_id)
+    return _row(db, body.part_id, user)
 
 
 @router.post("/adjust", dependencies=[Depends(STOCK_COUNT)])
-def adjust_stock(body: AdjustIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
+def adjust_stock(
+    body: AdjustIn, user: CurrentUser = Depends(current_user), audit: Audit = Depends(auditor),
+    db: Session = Depends(get_write_db),
+):
     row, delta = stock.adjust(
         db, part_id=body.part_id, counted_qty=body.counted_qty, reason=body.reason, doc_date=body.doc_date or today()
     )
@@ -115,7 +121,7 @@ def adjust_stock(body: AdjustIn, audit: Audit = Depends(auditor), db: Session = 
               entity_id=part.id, details={"part_no": part.part_no, "counted": row.qty_on_hand, "change": delta,
                                           "reason": body.reason})
     db.commit()
-    return {**_row(db, body.part_id), "adjusted_by": float(delta)}
+    return {**_row(db, body.part_id, user), "adjusted_by": float(delta)}
 
 
 @router.put("/{part_id}/settings", dependencies=[Depends(STOCK_SETTINGS)])
@@ -141,7 +147,7 @@ def set_levels(
               f"{trail.changed_text(diff, {'min_level': 'Low level', 'critical_level': 'Critical level', 'rate': 'Rate'})}",
               entity_id=part.id, details={"part_no": part.part_no, "changed": diff})
     db.commit()
-    return _row(db, part_id)
+    return _row(db, part_id, user)
 
 
 @router.get("/export", dependencies=[Depends(ANYONE)])
@@ -149,6 +155,7 @@ def export_inventory(user: CurrentUser = Depends(current_user), db: Session = De
     rows = db.execute(
         select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id).order_by(Part.part_no_key)
     ).all()
+    money = sees_money(user)  # Floor and Viewer: quantities only, built without rate and value
     headers = [
         ("Part No.", 18, "text"),
         ("Part Name", 36, "text"),
@@ -157,26 +164,21 @@ def export_inventory(user: CurrentUser = Depends(current_user), db: Session = De
         ("On Hand", 12, "qty"),
         ("Low Level", 12, "qty"),
         ("Critical Level", 13, "qty"),
-        ("Rate", 12, "money"),
-        ("Value", 14, "money"),
+        *([("Rate", 12, "money"), ("Value", 14, "money")] if money else []),
         ("Stock Status", 14, "text"),
         ("Part Status", 12, "text"),
     ]
     data = []
     total = 0.0
     for part, inv in rows:
-        r = inventory_row(part, inv)
-        total += r["value"]
-        data.append([
-            r["part_no"], r["part_name"], r["category"], r["unit"], r["qty_on_hand"], r["min_level"],
-            r["critical_level"], r["rate"], r["value"], r["stock_status_label"], r["part_status"],
-        ])
-    total_row = ["", "Total stock value", "", "", "", "", "", "", round(total, 2), "", ""]
-    if not sees_money(user):  # Floor and Viewer: quantities only
-        money = {i for i, h in enumerate(headers) if h[0] in ("Rate", "Value")}
-        headers = [h for i, h in enumerate(headers) if i not in money]
-        data = [[v for i, v in enumerate(r) if i not in money] for r in data]
-        total_row = None
+        r = inventory_row(part, inv, money=money)
+        line = [r["part_no"], r["part_name"], r["category"], r["unit"], r["qty_on_hand"], r["min_level"],
+                r["critical_level"]]
+        if money:
+            total += r["value"]
+            line += [r["rate"], r["value"]]
+        data.append(line + [r["stock_status_label"], r["part_status"]])
+    total_row = ["", "Total stock value", "", "", "", "", "", "", round(total, 2), "", ""] if money else None
     return xlsx_response(write_xlsx("Inventory", headers, data, total_row=total_row), "inventory.xlsx")
 
 

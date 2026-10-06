@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from ..permissions import MASTER_READ, MASTER_WRITE
+from ..permissions import MASTER_READ, MASTER_WRITE, CurrentUser, current_user, sees_money
 from .. import audit as trail
 from ..audit import Audit, auditor
 from ..database import get_db, get_write_db
@@ -73,12 +73,13 @@ def _line_part(db: Session, item: Item, part_id: int, current_part_id: int | Non
 
 
 @router.get("", dependencies=[Depends(MASTER_READ)])
-def list_items(db: Session = Depends(get_db)):
+def list_items(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     produced = {row[0] for row in db.execute(select(ProductionOrder.item_id).distinct())}
     items = db.execute(
         select(Item).options(selectinload(Item.part), selectinload(Item.lines).selectinload(ItemLine.part))
     ).scalars()
-    result = [item_out(i, produced=i.id in produced) for i in items]
+    money = sees_money(user)  # Floor reads these lists to produce: without rates, costs and custom columns
+    result = [item_out(i, produced=i.id in produced, money=money) for i in items]
     return sorted(result, key=lambda i: key_of(i["item_code"]))
 
 
@@ -95,12 +96,12 @@ def create_item(body: ItemCreate, audit: Audit = Depends(auditor), db: Session =
     audit.log(db, "item.create", f"Created Item Master Data for {part.part_no} · {part.part_name}", entity_id=item.id,
               details={"part_no": part.part_no})
     db.commit()
-    return item_out(_load(db, item.id), with_lines=True)
+    return item_out(_load(db, item.id), with_lines=True, money=True)  # Owner and Accounts only (MASTER_WRITE)
 
 
 @router.get("/{item_id}", dependencies=[Depends(MASTER_READ)])
-def get_item(item_id: int, db: Session = Depends(get_db)):
-    return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
+def get_item(item_id: int, user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+    return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id), money=sees_money(user))
 
 
 @router.put("/{item_id}", dependencies=[Depends(MASTER_WRITE)])
@@ -115,7 +116,7 @@ def update_item(item_id: int, body: ItemUpdate, audit: Audit = Depends(auditor),
     audit.log(db, "item.update", f"Edited item {item.part.part_no}: {trail.changed_text(diff, {'notes': 'Notes', 'status': 'Status'})}",
               entity_id=item.id, details={"changed": diff})
     db.commit()
-    return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id))
+    return item_out(_load(db, item_id), with_lines=True, produced=_produced(db, item_id), money=True)  # MASTER_WRITE
 
 
 @router.delete("/{item_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])
@@ -153,7 +154,7 @@ def add_line(item_id: int, body: ItemLineIn, audit: Audit = Depends(auditor), db
               f"qty {trail.qty(line.qty)}, rate {trail.rate(line.rate)}", entity_id=item.id,
               details={"line_id": line.id, "part_no": part.part_no, **trail.snapshot(line, LINE_FIELDS)})
     db.commit()
-    return line_out(db.execute(select(ItemLine).where(ItemLine.id == line.id).options(selectinload(ItemLine.part))).scalar_one())
+    return line_out(db.execute(select(ItemLine).where(ItemLine.id == line.id).options(selectinload(ItemLine.part))).scalar_one(), money=True)  # MASTER_WRITE: Owner and Accounts
 
 
 def _get_line(db: Session, item_id: int, line_id: int) -> ItemLine:
@@ -186,7 +187,7 @@ def update_line(
               f"{trail.changed_text(diff, LINE_LABELS)}", entity_id=item.id,
               details={"line_id": line.id, "part_no": part.part_no, "changed": diff})
     db.commit()
-    return line_out(_get_line(db, item_id, line_id))
+    return line_out(_get_line(db, item_id, line_id), money=True)  # MASTER_WRITE: Owner and Accounts
 
 
 @router.post("/{item_id}/lines/{line_id}/status", dependencies=[Depends(MASTER_WRITE)])
@@ -199,7 +200,7 @@ def set_line_status(
     audit.log(db, "item.line_status", f"{line.item.part.part_no}: component {line.part.part_no} {old} -> {body.status}",
               entity_id=item_id, details={"line_id": line.id, "part_no": line.part.part_no, "status": [old, body.status]})
     db.commit()
-    return line_out(_get_line(db, item_id, line_id))
+    return line_out(_get_line(db, item_id, line_id), money=True)  # MASTER_WRITE: Owner and Accounts
 
 
 @router.delete("/{item_id}/lines/{line_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])

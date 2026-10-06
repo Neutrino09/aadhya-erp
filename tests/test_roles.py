@@ -164,6 +164,22 @@ def test_every_role_against_every_route(people):
                 assert "detail" in r.json()
 
 
+def _walk_numbers(data):
+    """Every number in an answer (not digits inside text: a timestamp like ...:37.512 is not a rate of 37.5)."""
+    if isinstance(data, dict):
+        for v in data.values():
+            yield from _walk_numbers(v)
+    elif isinstance(data, list):
+        for x in data:
+            yield from _walk_numbers(x)
+    elif isinstance(data, (int, float)) and not isinstance(data, bool):
+        yield data
+
+
+SECRET_TEXT = ("Secret Customer", "CUST-SECRET", "PO-SECRET", "SAL-0000")
+SECRET_NUMBERS = (25382, 37.5)  # the sale's rate and the stock-in rate used by busy_factory
+
+
 def _walk_keys(data):
     if isinstance(data, dict):
         for k, v in data.items():
@@ -208,8 +224,9 @@ def test_floor_and_viewer_never_receive_money_sales_or_customers(people, busy_fa
         assert r.status_code == 200, f"{role} {path}: {r.status_code} {r.text}"
         leaked = set(_walk_keys(r.json())) & HIDDEN_KEYS
         assert not leaked, f"{role} got {leaked} from {path}"
-        for secret in ("Secret Customer", "CUST-SECRET", "PO-SECRET", "SAL-0000", "25382", "37.5"):
+        for secret in SECRET_TEXT:
             assert secret not in r.text, f"{role} saw '{secret}' in {path}"
+        assert not set(_walk_numbers(r.json())) & set(SECRET_NUMBERS), f"{role} saw a rate or sale amount in {path}"
         checked += 1
     assert checked >= 7 if role == F else checked >= 5
     # answers to changes are filtered too
@@ -343,8 +360,9 @@ def test_a_role_change_applies_at_once(people):
 def _no_money(role, where, response):
     leaked = set(_walk_keys(response.json())) & HIDDEN_KEYS
     assert not leaked, f"{role} got {leaked} from {where}"
-    for secret in ("Secret Customer", "CUST-SECRET", "PO-SECRET", "SAL-0000", "25382", "37.5"):
+    for secret in SECRET_TEXT:
         assert secret not in response.text, f"{role} saw '{secret}' in {where}"
+    assert not set(_walk_numbers(response.json())) & set(SECRET_NUMBERS), f"{role} saw a rate or sale amount in {where}"
 
 
 def _ledger(owner):

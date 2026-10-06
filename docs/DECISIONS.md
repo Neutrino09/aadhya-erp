@@ -128,3 +128,15 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - From the reviewer (6 Oct 2026): the top-bar date follows the local clock and rolls over at midnight; 00:05 not 24:05; the date, clock and version hide below 960 px so the bar fits tablets; Delete buttons stay red; imports lock the chosen file while it is checked; the audit trail's "Show older" waits for a new filter's list.
 - Aadish chose the exact colours: green #2AFE14 (main buttons, current page, part numbers) and pink #FF96BF (Critical). Out of stock is a deeper red (#C62828, white text 5.6:1) so Critical and Out of stock stay apart. Text on the main button 13:1, green on black 15:1.
 
+## 6 Oct 2026 (answers built without money; technical choice by Claude Code, from the review of task 2)
+- Floor and Viewer get answers built without money, sales and customers; before, every answer was built with them and a filter removed them afterwards. Serializers that can emit money have a required `money` argument (no default), so a new caller has to decide. The old filter stays as a second layer.
+- Their dashboard is built without stock value, sales and customers, and never reads the sales table. Its version number no longer includes the last sale for them.
+- Stock that went out in a sale still shows as "Dispatch" for them (no sale number, reference or note), now built that way in the movement lists and the dashboard.
+- No change to what Floor and Viewer see on screen: the tests check the unfiltered answers equal the filtered ones that were sent before.
+
+## 6 Oct 2026 (restore rehearsal; technical choice by Claude Code)
+- A backup is only proven when it has been restored, so `python -m app.rehearse_restore` does a whole rehearsal without touching the real database: backup (read-only), restore into a temporary database on the Mac (refused anywhere but 127.0.0.1), the app's own migrations on it, then checks. It removes exactly the temporary database it made, never by pattern.
+- Checks that decide PASS: every table back, row counts equal to the source (the source may grow while the backup is taken: a count between before and after is accepted and said), same database version, the audit trail's guard back and still refusing deletes, migrations run, every part's stock equals the sum of its movements, no negative stock, document counters at or above the highest number used.
+- The live database is rehearsed with the app login (it can read everything and change nothing important), never with the administrator's password. The rehearsal needs the Mac's address in the database's Trusted sources, added for the run and removed after.
+- Tests that looked for a rate such as 37.5 in the raw text of an answer sometimes failed by chance (a timestamp such as ...:37.512 contains those characters). They now compare real numbers. This was most likely the "unexplained one-off failure" the tester saw on 5 Oct.
+

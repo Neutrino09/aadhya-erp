@@ -15,7 +15,9 @@ from .inventory import TXN_LABELS
 SEVERITY = {"out": 0, "critical": 1, "low": 2, "ok": 3}
 
 
-def build(db: Session) -> dict:
+def build(db: Session, *, money: bool) -> dict:
+    """The dashboard. `money` False (Floor, Viewer): built without stock value, sales and customers, and the
+    sales table is never read."""
     rows = db.execute(
         select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id).where(Part.status == ACTIVE)
     ).all()
@@ -34,12 +36,14 @@ def build(db: Session) -> dict:
         critical_level = dec(inv.critical_level) if inv else Decimal("0")
         rate = dec(inv.rate) if inv else Decimal("0")
         value = qty * rate if qty > 0 else Decimal("0")
-        total_value += value
-        by_category[part.category or "Uncategorised"] += value
+        if money:
+            total_value += value
+            by_category[part.category or "Uncategorised"] += value
         status = stock_status(qty, min_level, critical_level)
         counts[status] += 1
         if is_critical(qty, critical_level):
-            critical_value += value
+            if money:
+                critical_value += value
             critical_count += 1
         entry = {
             "part_id": part.id,
@@ -50,10 +54,11 @@ def build(db: Session) -> dict:
             "qty": f4(qty),
             "min_level": f4(min_level),
             "critical_level": f4(critical_level),
-            "value": f2(value),
             "status": status,
             "status_label": STOCK_STATUS_LABELS[status],
         }
+        if money:
+            entry["value"] = f2(value)
         if status in ("low", "critical"):
             attention.append(entry)
         elif status == "out":
@@ -63,12 +68,6 @@ def build(db: Session) -> dict:
     out_of_stock.sort(key=lambda e: e["part_no"])
 
     today = date.today()
-    month_start = today.replace(day=1)
-    total_sales = db.execute(select(func.coalesce(func.sum(Sale.amount), 0))).scalar_one()
-    month_sales = db.execute(
-        select(func.coalesce(func.sum(Sale.amount), 0)).where(Sale.doc_date >= month_start)
-    ).scalar_one()
-    sales_count = db.execute(select(func.count(Sale.id))).scalar_one()
 
     recent_txns = db.execute(
         select(StockTransaction)
@@ -76,32 +75,20 @@ def build(db: Session) -> dict:
         .order_by(StockTransaction.id.desc())
         .limit(10)
     ).scalars()
-    recent_sales = db.execute(
-        select(Sale).options(selectinload(Sale.party), selectinload(Sale.part)).order_by(Sale.id.desc()).limit(6)
-    ).scalars()
 
     item_count = db.execute(select(func.count(Item.id)).where(Item.status == ACTIVE)).scalar_one()
     last_txn = db.execute(select(func.max(StockTransaction.id))).scalar_one()
-    last_sale = db.execute(select(func.max(Sale.id))).scalar_one()
 
-    return {
+    out = {
         "as_of": today.isoformat(),
         "kpis": {
-            "inventory_value": f2(total_value),
-            "critical_value": f2(critical_value),
             "critical_count": critical_count,
-            "total_sales": f2(total_sales),
-            "month_sales": f2(month_sales),
-            "sales_count": sales_count,
             "total_items": len(rows),
             "item_count": item_count,
             "low_count": counts["low"] + counts["critical"],
             "out_count": counts["out"],
         },
         "status_counts": counts,
-        "value_by_category": sorted(
-            ({"category": k, "value": f2(v)} for k, v in by_category.items()), key=lambda e: -e["value"]
-        ),
         "low_stock": attention,
         "out_of_stock": out_of_stock,
         "recent_transactions": [
@@ -113,15 +100,40 @@ def build(db: Session) -> dict:
                 "part_no": t.part.part_no,
                 "part_name": t.part.part_name,
                 "unit": t.part.unit,
-                "type": t.txn_type,
-                "type_label": TXN_LABELS.get(t.txn_type, t.txn_type),
+                # stock that went out in a sale shows as a "Dispatch" without the sale number for those who don't see sales
+                "type": "DISPATCH" if not money and t.txn_type == "SALE" else t.txn_type,
+                "type_label": "Dispatch" if not money and t.txn_type == "SALE" else TXN_LABELS.get(t.txn_type, t.txn_type),
                 "qty": f4(t.qty),
                 "balance_after": f4(t.balance_after),
-                "reference": t.reference,
+                "reference": "" if not money and t.txn_type == "SALE" else t.reference,
             }
             for t in recent_txns
         ],
-        "recent_sales": [
+        # Clients poll this: when it changes, they reload the dashboard.
+        "version": str(last_txn or 0),
+    }
+    if money:
+        month_start = today.replace(day=1)
+        total_sales = db.execute(select(func.coalesce(func.sum(Sale.amount), 0))).scalar_one()
+        month_sales = db.execute(
+            select(func.coalesce(func.sum(Sale.amount), 0)).where(Sale.doc_date >= month_start)
+        ).scalar_one()
+        sales_count = db.execute(select(func.count(Sale.id))).scalar_one()
+        recent_sales = db.execute(
+            select(Sale).options(selectinload(Sale.party), selectinload(Sale.part)).order_by(Sale.id.desc()).limit(6)
+        ).scalars()
+        last_sale = db.execute(select(func.max(Sale.id))).scalar_one()
+        out["kpis"].update({
+            "inventory_value": f2(total_value),
+            "critical_value": f2(critical_value),
+            "total_sales": f2(total_sales),
+            "month_sales": f2(month_sales),
+            "sales_count": sales_count,
+        })
+        out["value_by_category"] = sorted(
+            ({"category": k, "value": f2(v)} for k, v in by_category.items()), key=lambda e: -e["value"]
+        )
+        out["recent_sales"] = [
             {
                 "id": s.id,
                 "number": s.number,
@@ -133,7 +145,6 @@ def build(db: Session) -> dict:
                 "amount": f2(s.amount),
             }
             for s in recent_sales
-        ],
-        # Clients poll this: when it changes, they reload the dashboard.
-        "version": f"{last_txn or 0}-{last_sale or 0}",
-    }
+        ]
+        out["version"] = f"{last_txn or 0}-{last_sale or 0}"  # a sale changes the dashboard of those who see sales
+    return out

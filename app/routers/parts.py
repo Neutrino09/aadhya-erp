@@ -39,12 +39,13 @@ OPTIONAL = ("source", "lead_days")  # left out of a request = unchanged (older s
 
 
 @router.get("", dependencies=[Depends(ANYONE)])
-def list_parts(db: Session = Depends(get_db)):
+def list_parts(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
     used = masters.used_part_ids(db)
     rows = db.execute(
         select(Part, Inventory).outerjoin(Inventory, Inventory.part_id == Part.id).order_by(Part.part_no_key)
     ).all()
-    return [part_out(part, inv, part.id in used) for part, inv in rows]
+    money = sees_money(user)
+    return [part_out(part, inv, part.id in used, money=money) for part, inv in rows]
 
 
 @router.post("", status_code=201, dependencies=[Depends(MASTER_WRITE)])
@@ -64,7 +65,7 @@ def create_part(body: PartIn, audit: Audit = Depends(auditor), db: Session = Dep
     audit.log(db, "part.create", f"Created part {part.part_no} · {part.part_name} ({part.category}, {part.unit})",
               entity_id=part.id, details=trail.snapshot(part, PART_FIELDS))
     db.commit()
-    return part_out(part, part.inventory, False)
+    return part_out(part, part.inventory, False, money=True)  # Owner and Accounts only (MASTER_WRITE)
 
 
 @router.get("/export", dependencies=[Depends(ANYONE)])
@@ -173,7 +174,8 @@ async def import_parts(
 
 
 @router.get("/{part_id}", dependencies=[Depends(ANYONE)])
-def get_part(part_id: int, db: Session = Depends(get_db)):
+def get_part(part_id: int, user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
+    money = sees_money(user)
     part = masters.get_part(db, part_id)
     in_use = masters.part_in_use(db, part.id)
     used_in = db.execute(
@@ -192,8 +194,8 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
     ).scalars()
     as_item = db.execute(select(Item.id).where(Item.part_id == part.id)).scalar_one_or_none()
     return {
-        **part_out(part, part.inventory, in_use),
-        "inventory": inventory_row(part, part.inventory),
+        **part_out(part, part.inventory, in_use, money=money),
+        "inventory": inventory_row(part, part.inventory, money=money),
         "used_in": [
             {
                 "item_id": item.id,
@@ -205,7 +207,7 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
             }
             for line, item in used_in
         ],
-        "transactions": [txn_out(t) for t in txns],
+        "transactions": [txn_out(t, money=money) for t in txns],
         "item_id": as_item,
     }
 
@@ -224,7 +226,7 @@ def update_part(part_id: int, body: PartIn, audit: Audit = Depends(auditor), db:
     audit.log(db, "part.update", f"Edited part {part.part_no}: {trail.changed_text(diff, LABELS_ALL)}",
               entity_id=part.id, details={"changed": diff})
     db.commit()
-    return part_out(part, part.inventory, masters.part_in_use(db, part.id))
+    return part_out(part, part.inventory, masters.part_in_use(db, part.id), money=True)  # Owner and Accounts only
 
 
 @router.post("/{part_id}/status", dependencies=[Depends(MASTER_WRITE)])
@@ -235,7 +237,7 @@ def set_part_status(part_id: int, body: StatusIn, audit: Audit = Depends(auditor
     audit.log(db, "part.status", f"Part {part.part_no}: {old} -> {body.status}", entity_id=part.id,
               details={"status": [old, body.status]})
     db.commit()
-    return part_out(part, part.inventory, masters.part_in_use(db, part.id))
+    return part_out(part, part.inventory, masters.part_in_use(db, part.id), money=True)  # Owner and Accounts only
 
 
 @router.delete("/{part_id}", status_code=204, dependencies=[Depends(MASTER_WRITE)])

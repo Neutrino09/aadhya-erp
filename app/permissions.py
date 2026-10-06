@@ -109,7 +109,9 @@ def sees_plan(user: CurrentUser) -> bool:
     return user.role in PLAN_ROLES
 
 
-# Fields that are money, sales or customers. Removed from every answer to Floor and Viewer.
+# Fields that are money, sales or customers. Floor and Viewer get answers BUILT without them (serializers and
+# the dashboard take `money`; tests/test_money_flag.py switches this filter off and checks that). The filter below
+# stays as a second layer that removes these names from any answer that slips through.
 HIDDEN_KEYS = frozenset({
     "rate", "value", "cost", "total_cost", "amount",
     "inventory_value", "critical_value", "total_sales", "month_sales", "sales_count",

@@ -73,4 +73,16 @@ over doadmin), create the app with the defaults, then Settings → App Spec → 
      different databases, and names the database before it asks for YES.
   4. Run the restore. It sets the app login's rights again and notes the restore in the audit trail.
   5. Put the Mac's `.env` back as it was, remove the Mac from Trusted sources, and scale the app up.
+- **Rehearse a restore** (do it once now and then, e.g. monthly: a backup nobody has restored is only a hope). From the Mac,
+  with Postgres.app running; nothing online is changed, the live database is only read:
+  1. Database → Network Access (Trusted sources): add the Mac's current address (`curl https://api.ipify.org`).
+  2. In Terminal, in the project folder, with the app login's connection string from your password manager (the
+     leading space keeps it out of the shell history):
+     ` DATABASE_URL='postgresql://aadhya_app:PASSWORD@HOST:25060/aadhya?sslmode=require' .venv/bin/python -m app.rehearse_restore`
+  3. It takes a backup, restores it into a temporary database on the Mac, runs the app's migrations on it, checks the
+     tables, the audit trail's guard, the stock sums and the document numbers, prints PASS or FAIL for each, and removes the
+     temporary database. Every line should say PASS.
+  4. Remove the Mac's address from Trusted sources again.
+  DigitalOcean's own daily backups (point-in-time restore into a new cluster) are a different path: that one is tested by
+  doing it once from the control panel when it matters, and costs a second database while it runs.
 - The Mac's PostgreSQL client tools must be at least the server's version. Both are 18 (Postgres.app 18.6 on the Mac).

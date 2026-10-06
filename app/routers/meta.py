@@ -49,10 +49,7 @@ def meta(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db
 
 @router.get("/dashboard", dependencies=[Depends(ANYONE)])
 def get_dashboard(user: CurrentUser = Depends(current_user), db: Session = Depends(get_db)):
-    d = dashboard.build(db)
-    if not sees_money(user):  # "<last movement>-<last sale>": the sale part would show when sales happen
-        d["version"] = d["version"].split("-")[0]
-    return d
+    return dashboard.build(db, money=sees_money(user))
 
 
 @router.get("/fields", dependencies=[Depends(ANYONE)])

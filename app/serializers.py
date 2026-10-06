@@ -1,4 +1,10 @@
-"""Turn database rows into JSON-friendly dicts for the API."""
+"""Turn database rows into JSON-friendly dicts for the API.
+
+Money and customers: a serializer that can emit them takes `money` (no default, so a caller has to decide). With
+money=False the answer is BUILT without them (Floor and Viewer: permissions.sees_money). The filter in app/main.py
+that strips money from their answers afterwards stays as a second layer, but nothing relies on it: tests/
+test_money_flag.py switches it off and checks the answers are already clean.
+"""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -13,10 +19,11 @@ def _ts(value) -> Optional[str]:
     return value.isoformat() if value is not None else None
 
 
-def part_out(part: Part, inv: Optional[Inventory] = None, in_use: bool = False) -> dict[str, Any]:
+def part_out(part: Part, inv: Optional[Inventory] = None, in_use: bool = False, *, money: bool) -> dict[str, Any]:
+    """`money` False: without the custom columns (any of them may hold a price)."""
     inv = inv if inv is not None else part.inventory
     qty = dec(inv.qty_on_hand) if inv else Decimal("0")
-    return {
+    data = {
         "id": part.id,
         "part_no": part.part_no,
         "part_name": part.part_name,
@@ -24,7 +31,6 @@ def part_out(part: Part, inv: Optional[Inventory] = None, in_use: bool = False) 
         "category": part.category,
         "unit": part.unit,
         "status": part.status,
-        "extra": part.extra or {},
         "source": part.source or "",
         "lead_days": part.lead_days,
         "stock": f4(qty),
@@ -32,6 +38,9 @@ def part_out(part: Part, inv: Optional[Inventory] = None, in_use: bool = False) 
         "created_at": _ts(part.created_at),
         "updated_at": _ts(part.updated_at),
     }
+    if money:
+        data["extra"] = part.extra or {}
+    return data
 
 
 def party_out(party: Party, in_use: bool = False) -> dict[str, Any]:
@@ -56,8 +65,9 @@ def line_cost(line: ItemLine) -> Decimal:
     return dec(line.qty) * dec(line.rate)
 
 
-def line_out(line: ItemLine) -> dict[str, Any]:
-    return {
+def line_out(line: ItemLine, *, money: bool) -> dict[str, Any]:
+    """`money` False: without rate, cost and the custom columns."""
+    data = {
         "id": line.id,
         "item_id": line.item_id,
         "sr_no": line.sr_no,
@@ -68,15 +78,16 @@ def line_out(line: ItemLine) -> dict[str, Any]:
         "material": line.material,
         "qty": f4(line.qty),
         "unit": line.part.unit,
-        "rate": f4(line.rate),
-        "cost": f2(line_cost(line)),
         "remark": line.remark,
         "status": line.status,
-        "extra": line.extra or {},
     }
+    if money:
+        data.update({"rate": f4(line.rate), "cost": f2(line_cost(line)), "extra": line.extra or {}})
+    return data
 
 
-def item_out(item: Item, *, with_lines: bool = False, produced: bool = False) -> dict[str, Any]:
+def item_out(item: Item, *, money: bool, with_lines: bool = False, produced: bool = False) -> dict[str, Any]:
+    """`money` False: without the total cost, and its lines without rate and cost."""
     active = [line for line in item.lines if line.status == "Active"]
     data = {
         "id": item.id,
@@ -88,23 +99,25 @@ def item_out(item: Item, *, with_lines: bool = False, produced: bool = False) ->
         "status": item.status,
         "notes": item.notes,
         "line_count": len(active),
-        "total_cost": f2(sum((line_cost(line) for line in active), Decimal("0"))),
         "produced": produced,
         "created_at": _ts(item.created_at),
         "updated_at": _ts(item.updated_at),
     }
+    if money:
+        data["total_cost"] = f2(sum((line_cost(line) for line in active), Decimal("0")))
     if with_lines:
-        data["lines"] = [line_out(line) for line in item.lines]
+        data["lines"] = [line_out(line, money=money) for line in item.lines]
     return data
 
 
-def inventory_row(part: Part, inv: Optional[Inventory]) -> dict[str, Any]:
+def inventory_row(part: Part, inv: Optional[Inventory], *, money: bool) -> dict[str, Any]:
+    """`money` False: quantities and levels only, without rate and value."""
     qty = dec(inv.qty_on_hand) if inv else Decimal("0")
     min_level = dec(inv.min_level) if inv else Decimal("0")
     critical_level = dec(inv.critical_level) if inv else Decimal("0")
     rate = dec(inv.rate) if inv else Decimal("0")
     status = stock_status(qty, min_level, critical_level)
-    return {
+    data = {
         "part_id": part.id,
         "part_no": part.part_no,
         "part_name": part.part_name,
@@ -114,15 +127,18 @@ def inventory_row(part: Part, inv: Optional[Inventory]) -> dict[str, Any]:
         "qty_on_hand": f4(qty),
         "min_level": f4(min_level),
         "critical_level": f4(critical_level),
-        "rate": f4(rate),
-        "value": f2(qty * rate if qty > 0 else 0),
         "stock_status": status,
         "stock_status_label": STOCK_STATUS_LABELS[status],
     }
+    if money:
+        data.update({"rate": f4(rate), "value": f2(qty * rate if qty > 0 else 0)})
+    return data
 
 
-def txn_out(t: StockTransaction) -> dict[str, Any]:
-    return {
+def txn_out(t: StockTransaction, *, money: bool) -> dict[str, Any]:
+    """`money` False: without the rate, and stock that went out in a sale shows as a "Dispatch" without the sale
+    number, reference or note that would name the sale or the customer (Aadish, 3 Oct 2026)."""
+    data = {
         "id": t.id,
         "posted_at": _ts(t.posted_at),
         "doc_date": t.doc_date.isoformat(),
@@ -134,12 +150,17 @@ def txn_out(t: StockTransaction) -> dict[str, Any]:
         "type_label": TXN_LABELS.get(t.txn_type, t.txn_type),
         "qty": f4(t.qty),
         "balance_after": f4(t.balance_after),
-        "rate": None if t.rate is None else f4(t.rate),
         "reference": t.reference,
         "note": t.note,
         "ref_type": t.ref_type,
         "ref_id": t.ref_id,
     }
+    if money:
+        data["rate"] = None if t.rate is None else f4(t.rate)
+    elif t.txn_type == "SALE" or t.ref_type == "SALE":
+        data.update({"type": "DISPATCH", "type_label": "Dispatch", "reference": "", "note": "",
+                     "ref_type": "DISPATCH", "ref_id": None})
+    return data
 
 
 def production_out(order: ProductionOrder, *, with_lines: bool = False) -> dict[str, Any]:
