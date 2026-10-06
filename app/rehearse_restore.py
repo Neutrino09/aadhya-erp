@@ -87,7 +87,8 @@ def _check_data(conn: psycopg.Connection, report: Report) -> None:
             "WHERE i.qty_on_hand <> COALESCE(s.total, 0) ORDER BY 1 LIMIT 5"
         ).fetchall()
         report.check(not bad, "stock adds up: every part's stock equals the sum of its movements"
-                     + (f" (first mismatches: {[(r[0], str(r[1]), str(r[2])) for r in bad]})" if bad else ""))
+                     + (f" (first mismatches: {[(r[0], str(r[1]), str(r[2])) for r in bad]}; "
+                        "in a database older than the stock ledger, or edited by hand, this can be old data)" if bad else ""))
         negative = conn.execute("SELECT count(*) FROM inventory WHERE qty_on_hand < 0").fetchone()[0]
         report.check(negative == 0, f"no part has negative stock ({negative} found)")
     if "doc_counters" in names:
@@ -123,12 +124,18 @@ def _check_audit_guard(url: str, report: Report) -> None:
             report.check(refused, "audit trail: deleting its entries is refused, as it should be")
 
 
+def _first_line(exc: BaseException) -> str:
+    """A short, plain reason from an error (psycopg's messages never carry the password)."""
+    text = str(exc).strip().splitlines()
+    return text[0] if text else type(exc).__name__
+
+
 def rehearse(source: str, admin_url: str) -> bool:
     started = time.time()
     admin = make_url(admin_url)
-    if (admin.host or "localhost") not in LOOPBACK:
+    if admin.host not in LOOPBACK:  # an empty host would mean "whatever PGHOST says": refused too
         raise SystemExit("The temporary database is made on this computer only. Point REHEARSAL_ADMIN_URL at the "
-                         "local PostgreSQL (127.0.0.1).")
+                         "local PostgreSQL and name its host as 127.0.0.1.")
     if make_url(source).get_backend_name() != "postgresql":
         raise SystemExit("This rehearses PostgreSQL backups. The database is not PostgreSQL.")
     src = make_url(source)
@@ -140,18 +147,35 @@ def rehearse(source: str, admin_url: str) -> bool:
     with tempfile.TemporaryDirectory(prefix="aadhya-rehearsal-") as tmp:
         dump = Path(tmp) / "rehearsal.dump"
         try:
-            with _read_only(source) as conn:
-                before_tables = _tables(conn)
-                before = _counts(conn, before_tables)
-                version_before = conn.execute("SELECT version_num FROM alembic_version").fetchone()
-            backup._pg_dump(source, dump)  # read-only for the source; checked with pg_restore --list
+            try:
+                with _read_only(source) as conn:
+                    before_tables = _tables(conn)
+                    before = _counts(conn, before_tables)
+                    if "alembic_version" not in before_tables:
+                        report.check(False, "the source does not look like an Aadhya ERP database "
+                                            "(it has no alembic_version table), so there is nothing to rehearse")
+                        return False
+                    version_before = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+            except psycopg.Error as exc:
+                report.check(False, f"can't read the source database: {_first_line(exc)}")
+                return False
+            try:
+                backup._pg_dump(source, dump)  # read-only for the source; checked with pg_restore --list
+            except SystemExit as exc:
+                report.check(False, f"backup of the source failed: {exc}")
+                return False
             report.check(True, f"backup taken and checked ({dump.stat().st_size / 1024:.0f} KB)")
-            with _read_only(source) as conn:
-                after = _counts(conn, before_tables)
-            with backup._connect(admin_url) as conn:
-                conn.autocommit = True
-                conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(scratch_name)))
-            created = True
+            try:
+                with _read_only(source) as conn:
+                    after = _counts(conn, before_tables)
+                with backup._connect(admin_url) as conn:
+                    conn.autocommit = True
+                    conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(scratch_name)))
+                created = True
+            except psycopg.Error as exc:
+                report.check(False, f"can't create the temporary database on this computer "
+                                    f"(check REHEARSAL_ADMIN_URL): {_first_line(exc)}")
+                return False
             args, env = backup._pg_args(scratch_url)
             result = backup._run([backup._pg_tool("pg_restore"), *args, "--no-owner", "--no-privileges",
                                   "--single-transaction", str(dump)], env)
@@ -195,8 +219,8 @@ def rehearse(source: str, admin_url: str) -> bool:
                         conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(scratch_name)))
                     print(f"  (temporary database {scratch_name} removed)", flush=True)
                 except psycopg.Error as exc:
-                    print(f"  WARNING: could not remove the temporary database {scratch_name}: {exc}", flush=True)
-    print(f"\n{'RESTORE REHEARSAL PASSED' if report.ok else 'RESTORE REHEARSAL FAILED'} in {time.time() - started:.0f} s", flush=True)
+                    print(f"  WARNING: could not remove the temporary database {scratch_name}: {_first_line(exc)}", flush=True)
+            print(f"\n{'RESTORE REHEARSAL PASSED' if report.ok else 'RESTORE REHEARSAL FAILED'} in {time.time() - started:.0f} s", flush=True)
     return report.ok
 
 

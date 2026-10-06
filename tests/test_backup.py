@@ -205,3 +205,26 @@ def test_missing_backup_file_is_reported(empty_client, tmp_path):
     with pytest.raises(SystemExit) as stop:
         backup.restore(tmp_path / "nope.dump", url=database.state.url)
     assert "not found" in str(stop.value)
+
+
+# ---------- the connection address's ?sslmode ----------
+
+def test_sslmode_in_the_address_reaches_both_psycopg_and_the_pg_tools(monkeypatch):
+    """A managed database's address ends in ?sslmode=require. It used to be dropped, so the backup tool's own
+    connections fell back to libpq's "try TLS" (reviewer, 6 Oct 2026)."""
+    url = "postgresql+psycopg://u:secret@db.example.com:25060/aadhya?sslmode=require"
+    assert backup._pg_args(url)[1]["PGSSLMODE"] == "require"
+    seen = {}
+    monkeypatch.setattr(backup.psycopg, "connect", lambda **kw: seen.update(kw) or "connection")
+    assert backup._connect(url) == "connection"
+    assert seen["sslmode"] == "require" and seen["host"] == "db.example.com"
+
+
+def test_no_sslmode_in_the_address_changes_nothing(monkeypatch):
+    url = "postgresql+psycopg://u:secret@127.0.0.1:5432/aadhya"
+    monkeypatch.delenv("PGSSLMODE", raising=False)
+    assert "PGSSLMODE" not in backup._pg_args(url)[1]
+    seen = {}
+    monkeypatch.setattr(backup.psycopg, "connect", lambda **kw: seen.update(kw) or "connection")
+    backup._connect(url)
+    assert "sslmode" not in seen

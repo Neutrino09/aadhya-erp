@@ -87,6 +87,16 @@ def test_it_refuses_a_remote_place_for_the_temporary_database(client, pg_tools):
         rehearse_restore.rehearse(SOURCE, remote)
 
 
+def test_it_refuses_an_admin_url_without_a_host(client, pg_tools):
+    """No host would mean "whatever PGHOST says", maybe a remote server: refused like a remote one."""
+    from sqlalchemy.engine import URL
+
+    no_host = URL.create("postgresql+psycopg", username=make_url(ADMIN).username, database="postgres")  # set(host=None) keeps the host
+    for admin in (str(no_host), "postgresql+psycopg:///postgres"):
+        with pytest.raises(SystemExit, match="this computer only"):
+            rehearse_restore.rehearse(SOURCE, admin)
+
+
 def test_it_refuses_a_database_that_is_not_postgresql(tmp_path):
     with pytest.raises(SystemExit, match="not PostgreSQL"):
         rehearse_restore.rehearse(f"sqlite:///{tmp_path / 'x.db'}", ADMIN)

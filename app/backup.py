@@ -96,6 +96,8 @@ def _pg_args(url: str) -> tuple[list[str], dict[str, str]]:
     env = {**os.environ, "PGCONNECT_TIMEOUT": "10", "PGOPTIONS": "-c lock_timeout=15000"}
     if u.password:
         env["PGPASSWORD"] = u.password
+    if _sslmode(u):
+        env["PGSSLMODE"] = _sslmode(u)  # pg_dump / pg_restore don't read ?sslmode from the address
     return args, env
 
 
@@ -147,10 +149,20 @@ def _backup_pg(out_dir: Path, keep: int, url: str) -> Path:
     return target
 
 
+def _sslmode(u) -> str | None:
+    """The `?sslmode=require` of a connection address (a managed database asks for it), if there is one."""
+    value = u.query.get("sslmode")
+    if isinstance(value, (tuple, list)):
+        value = value[-1] if value else None
+    return value or None
+
+
 def _connect(url: str, **extra) -> psycopg.Connection:
     u = make_url(url)
+    ssl = {"sslmode": _sslmode(u)} if _sslmode(u) else {}
     return psycopg.connect(
-        host=u.host, port=u.port, user=u.username, password=u.password, dbname=u.database, connect_timeout=10, **extra
+        host=u.host, port=u.port, user=u.username, password=u.password, dbname=u.database, connect_timeout=10,
+        **ssl, **extra
     )
 
 
