@@ -1,4 +1,4 @@
-// App shell: login, top menu (Home | New | Module | Sales), user menu and hash router.
+// App shell: login, top menu (Home | New | Inventory | Masters | Sales), user menu and hash router.
 import { api } from './api.js';
 import { session } from './session.js';
 import { store } from './store.js';
@@ -16,11 +16,11 @@ const MONEY = ['owner', 'accounts'];
 
 const ROUTES = {
   home: { load: () => import('./pages/home.js'), menu: 'home', title: 'Home', roles: ALL },
-  parts: { load: () => import('./pages/parts.js'), menu: 'module', title: 'Part Master', roles: ALL },
-  parties: { load: () => import('./pages/parties.js'), menu: 'module', title: 'Party Master', roles: MONEY },
-  items: { load: () => import('./pages/items.js'), menu: 'module', title: 'Item Master Data', roles: MONEY },
-  inventory: { load: () => import('./pages/inventory.js'), menu: 'module', title: 'Inventory', roles: ALL },
-  production: { load: () => import('./pages/production.js'), menu: 'module', title: 'Production Planning', roles: ['owner', 'accounts', 'floor'] },
+  parts: { load: () => import('./pages/parts.js'), menu: 'masters', title: 'Part Master', roles: ALL },
+  parties: { load: () => import('./pages/parties.js'), menu: 'masters', title: 'Party Master', roles: MONEY },
+  items: { load: () => import('./pages/items.js'), menu: 'masters', title: 'Bill of Material', roles: MONEY },
+  inventory: { load: () => import('./pages/inventory.js'), menu: 'inventory', title: 'Inventory', roles: ALL },
+  production: { load: () => import('./pages/production.js'), menu: 'inventory', title: 'Production Planning', roles: ['owner', 'accounts', 'floor'] },
   sales: { load: () => import('./pages/sales.js'), menu: 'sales', title: 'Sales', roles: MONEY },
   users: { load: () => import('./pages/users.js'), menu: '', title: 'Users', roles: ['owner'] },
   audit: { load: () => import('./pages/audit.js'), menu: '', title: 'Audit trail', roles: ['owner'] },
@@ -38,15 +38,22 @@ const MENU = [
     ],
   },
   {
-    key: 'module',
-    label: 'Module',
+    key: 'inventory',
+    label: 'Inventory',
+    icon: 'stock',
+    items: [
+      { label: 'Inventory', text: 'Stock on hand, Stock In, adjustments', icon: 'stock', href: '#/inventory', roles: ROUTES.inventory.roles },
+      { label: 'Production Planning', text: 'Check components and post production', icon: 'factory', href: '#/production', roles: ROUTES.production.roles },
+    ],
+  },
+  {
+    key: 'masters',
+    label: 'Masters',
     icon: 'layers',
     items: [
       { label: 'Part Master', text: 'All parts: search, edit, import, export', icon: 'part', href: '#/parts', roles: ROUTES.parts.roles },
       { label: 'Party Master', text: 'Customers, suppliers and other parties', icon: 'party', href: '#/parties', roles: ROUTES.parties.roles },
-      { label: 'Item Master Data', text: 'Component lists per item, with cost', icon: 'layers', href: '#/items', roles: ROUTES.items.roles },
-      { label: 'Inventory', text: 'Stock on hand, Stock In, adjustments', icon: 'stock', href: '#/inventory', roles: ROUTES.inventory.roles },
-      { label: 'Production Planning', text: 'Check components and post production', icon: 'factory', href: '#/production', roles: ROUTES.production.roles },
+      { label: 'Bill of Material', text: 'Products (T2, T3, URBANIA) and the parts in each, with cost', icon: 'layers', href: '#/items', roles: ROUTES.items.roles },
     ],
   },
   { key: 'sales', label: 'Sales', icon: 'cart', href: '#/sales', roles: ROUTES.sales.roles },

@@ -5,7 +5,7 @@ computer; everyone else opens it in a browser (laptop or phone) on the office ne
 The data is kept in **PostgreSQL**.
 
 Menu: **Home** (live dashboard) · **New** (Part Create, Party Create) ·
-**Module** (Part Master, Party Master, Item Master Data, Inventory, Production Planning) ·
+**Inventory** (Inventory, Production Planning) · **Masters** (Part Master, Party Master, Bill of Material) ·
 **Sales** (sale entries).
 
 What it does:
@@ -14,7 +14,7 @@ What it does:
   low and out-of-stock parts, and the latest stock movements and sales. It refreshes on its own.
 - **Part Master / Party Master**: create, edit, search, filter, sort, import from Excel, export to Excel.
   Parts that were ever used can't be deleted, only made Inactive.
-- **Item Master Data**: the component list for each item (Sr. No., Part No., Component Name,
+- **Bill of Material**: the component list for each item (Sr. No., Part No., Component Name,
   Material, Qty, Unit, Rate/nos, Cost = Qty × Rate, Remark), with import and export.
 - **Inventory**: stock on hand, Stock In (material received, with invoice/GRN no.),
   stock-count adjustments, low and critical levels, and the full movement history.
@@ -145,12 +145,12 @@ Decisions you can change in the app:
 - **Aluminium rails** (AL10001, AL10002) are counted in pieces: 1 per hatrack, rate = the Child BOM
   line total (kg × ₹485/kg), because they are ordered as 4.1 m pieces.
 - **Rows without a part number** got temporary codes starting with `TMP-` (11 parts, e.g.
-  TMP-SEALANT, TMP-STAPLER-PIN). They are marked **Temporary code** in Part Master, Item Master Data and
-  Inventory. When a real number exists: **Module → Part Master**, click the pencil on that part, change the
+  TMP-SEALANT, TMP-STAPLER-PIN). They are marked **Temporary code** in Part Master, Bill of Material and
+  Inventory. When a real number exists: **Masters → Part Master**, click the pencil on that part, change the
   **Part No.**, Save. Stock, history and the item lines follow the new number. Tip: type `TMP-` in the
   Part Master search to list all of them. The End Cover Support Plate uses **ABS10007**.
 - **Finished goods** are valued at material cost (₹17,547.96) until a costing method is chosen.
-- **Please check** (see the Remark column in Item Master Data):
+- **Please check** (see the Remark column in Bill of Material):
   ABS10003 rate 3.07 (looks like a weight in kg), AM10303 rate 0,
   the units of AP10003 Lens Cover (5 Nos or metres?) and WF10001/WF10002 fabric (Nos or sq m?).
 
@@ -244,7 +244,7 @@ The owner reads the trail from the user menu → **Audit trail**, filtered by pe
 
 ## 8. Adding fields
 
-- **Without code**: the **Columns** button on Part Master, Party Master and Item Master Data
+- **Without code**: the **Columns** button on Part Master, Party Master and Bill of Material
   adds a column (text, number or date). It shows in the table, forms, import and export.
   Hide it any time; the values are kept.
 - **By a developer** (a real database column, new rules or screens): change `app/models.py`, then

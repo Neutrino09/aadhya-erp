@@ -1,4 +1,4 @@
-"""Item Master Data API: producible items and their component lines."""
+"""Bill of Material API (once Item Master Data): producible items and their component lines."""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -20,7 +20,7 @@ from ..services.fields import clean_extra, list_fields
 from ..services.tabular import norm, number, read_table, text, write_xlsx
 from ._common import check_code, import_result, xlsx_response
 
-router = APIRouter(prefix="/api/items", tags=["Item Master Data"])
+router = APIRouter(prefix="/api/items", tags=["Bill of Material"])
 
 IMPORT_COLUMNS = {
     "part_no": ["Part No.", "Part No", "Part Number", "Part Code"],
@@ -89,11 +89,11 @@ def create_item(body: ItemCreate, audit: Audit = Depends(auditor), db: Session =
     if part.status != ACTIVE:
         raise Invalid(f"{part.part_no} is inactive in Part Master")
     if db.execute(select(Item.id).where(Item.part_id == part.id)).scalar_one_or_none():
-        raise Conflict(f"{part.part_no} already has Item Master Data")
+        raise Conflict(f"{part.part_no} already has a Bill of Material")
     item = Item(part_id=part.id, notes=body.notes)
     db.add(item)
     db.flush()
-    audit.log(db, "item.create", f"Created Item Master Data for {part.part_no} · {part.part_name}", entity_id=item.id,
+    audit.log(db, "item.create", f"Created Bill of Material for {part.part_no} · {part.part_name}", entity_id=item.id,
               details={"part_no": part.part_no})
     db.commit()
     return item_out(_load(db, item.id), with_lines=True, money=True)  # Owner and Accounts only (MASTER_WRITE)
@@ -129,7 +129,7 @@ def delete_item(item_id: int, audit: Audit = Depends(auditor), db: Session = Dep
         raise Conflict(f"{item.part.part_no} is in set {', '.join(in_sets)}. Remove it from the set first (Production Planning, Sets).")
     part_no = item.part.part_no
     db.delete(item)
-    audit.log(db, "item.delete", f"Deleted Item Master Data for {part_no}", entity_id=item_id, details={"part_no": part_no})
+    audit.log(db, "item.delete", f"Deleted Bill of Material for {part_no}", entity_id=item_id, details={"part_no": part_no})
     db.commit()
 
 
@@ -314,7 +314,7 @@ async def import_lines(
                     part_name=name or part_no,
                     unit=unit,
                     category=text(rec.get("category")) or "Uncategorised",
-                    description="Created by Item Master Data import",
+                    description="Created by Bill of Material import",
                 )
                 parts_created += 1
             elif unit and unit.lower() != normalize_unit(part.unit).lower():

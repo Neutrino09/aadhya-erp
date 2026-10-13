@@ -1,4 +1,5 @@
-// Module → Item Master Data: producible items and their component lines
+// Masters → Bill of Material (once Item Master Data): products (T2, T3, URBANIA; each is a Set in the database) and, for the
+// selected product, the component lists of its items (LH, RH) in tabs
 // (Sr. No. | Part No. | Component Name | Material | Qty | Unit | Rate/nos | Cost | Remark).
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
@@ -14,6 +15,7 @@ import { openPopMenu } from '../ui/popmenu.js';
 import { dataTable } from '../ui/table.js';
 import { toast } from '../ui/toast.js';
 import { openPartForm } from './parts.js';
+import { openSetsDialog } from './production.js';
 
 async function openNewItem(items) {
   const parts = await api.get('/api/parts');
@@ -195,21 +197,42 @@ async function deleteItem(item) {
 
 export async function render(root, params) {
   let items = [];
+  let sets = [];
   let current = null;
   let defs = [];
   let showInactive = true;
   const selectedId = params.id ? Number(params.id) : null;
 
   const frame = pageFrame(root, {
-    crumbs: 'Module',
-    title: 'Item Master Data',
-    subtitle: 'Component lists for each item, in the same layout as the cost break-up sheet.',
-    actions: [button('New Item', { kind: 'primary', iconName: 'plus', onClick: () => openNewItem(items) })],
+    crumbs: 'Masters',
+    title: 'Bill of Material',
+    subtitle: 'Products and the parts that go into each, in the same layout as the cost break-up sheet.',
+    actions: [
+      button('Products (sets)', { iconName: 'layers', onClick: () => openSetsDialog() }),
+      button('New Item', { kind: 'primary', iconName: 'plus', onClick: () => openNewItem(items) }),
+    ],
   });
 
   const listEl = h('ul', { class: 'item-list' });
   const detail = h('div');
-  frame.body.append(h('div', { class: 'master-detail' }, card({ title: 'Items', flush: true, body: listEl }), detail));
+  frame.body.append(h('div', { class: 'master-detail' }, card({ title: 'Products', flush: true, body: listEl }), detail));
+
+  // A product is a Set: the items built together (T2 = one LH + one RH). Active products first.
+  const byId = () => new Map(items.map((i) => [i.id, i]));
+  function products() {
+    const lookup = byId();
+    return [...sets]
+      .sort((a, b) => (a.status !== 'Active') - (b.status !== 'Active') || a.code.localeCompare(b.code))
+      .map((s) => {
+        const parts = s.lines.map((l) => ({ line: l, item: lookup.get(l.item_id) })).filter((x) => x.item);
+        return { set: s, items: parts.map((x) => x.item), costPerSet: parts.reduce((sum, x) => sum + x.item.total_cost * x.line.qty, 0) };
+      });
+  }
+  const productOf = (itemId) => products().find((p) => p.items.some((i) => i.id === itemId)) || null;
+  const looseItems = () => {
+    const inProduct = new Set(products().flatMap((p) => p.items.map((i) => i.id)));
+    return items.filter((i) => !inProduct.has(i.id));
+  };
 
   const search = searchBox('Search lines…', (q) => table.setSearch(q));
   const inactiveBox = h('input', { type: 'checkbox', checked: true });
@@ -288,33 +311,64 @@ export async function render(root, params) {
   }
 
   function renderList() {
-    if (!items.length) {
-      listEl.replaceChildren(h('li', {}, emptyState('No items yet', 'Create an item, then add its components.')));
+    const prods = products();
+    const loose = looseItems();
+    if (!prods.length && !loose.length) {
+      listEl.replaceChildren(h('li', {}, emptyState('No products yet',
+        'Create an item for each hatrack (LH, RH), then group them as a product under Products (sets).')));
       return;
     }
+    const here = current ? productOf(current.id) : null;
+    const itemButton = (i) => h('li', {},
+      h('button', {
+        type: 'button',
+        'aria-current': String(Boolean(current && current.id === i.id)),
+        onclick: () => { location.hash = `#/items/${i.id}`; },
+      },
+      h('span', { class: 'il-code' }, i.item_code, i.status !== 'Active' ? chip('Inactive') : null),
+      h('span', { class: 'il-name', text: i.item_name }),
+      h('span', { class: 'il-meta', text: `${plural(i.line_count, 'component')} · ${money(i.total_cost)}` })));
     listEl.replaceChildren(
-      ...items.map((i) =>
+      ...prods.map((p) =>
         h('li', {},
           h('button', {
             type: 'button',
-            'aria-current': String(current && current.id === i.id),
-            onclick: () => { location.hash = `#/items/${i.id}`; },
+            'aria-current': String(Boolean(here && here.set.id === p.set.id)),
+            disabled: !p.items.length,
+            title: p.items.length ? '' : 'This product has no items yet: add them under Products (sets).',
+            onclick: () => { location.hash = `#/items/${p.items[0].id}`; },
           },
-          h('span', { class: 'il-code' }, i.item_code, i.status !== 'Active' ? chip('Inactive') : null),
-          h('span', { class: 'il-name', text: i.item_name }),
-          h('span', { class: 'il-meta', text: `${plural(i.line_count, 'component')} · ${money(i.total_cost)}` })),
-        ),
-      ),
+          h('span', { class: 'il-code' }, p.set.code, p.set.status !== 'Active' ? chip('Inactive') : null),
+          h('span', { class: 'il-name', text: p.set.name }),
+          h('span', { class: 'il-meta', text: `${plural(p.items.length, 'item')} · ${money(p.costPerSet)} per set` })),
+        )),
+      ...(loose.length ? [h('li', { class: 'il-heading', text: 'Items not in a product' }), ...loose.map(itemButton)] : []),
     );
   }
 
   function renderDetail() {
     if (!current) {
-      detail.replaceChildren(card({ body: emptyState('Choose an item', 'Pick an item on the left, or create a new one.',
+      detail.replaceChildren(card({ body: emptyState('Choose a product', 'Pick a product on the left, or create a new item.',
         button('New Item', { kind: 'primary', iconName: 'plus', onClick: () => openNewItem(items) })) }));
       return;
     }
     const it = current;
+    const product = productOf(it.id);
+    // T2 opens to its LH and RH: one tab for each item of the product
+    const productHead = product ? h('div', {},
+      h('div', { class: 'detail-head', style: { paddingBottom: '8px' } },
+        h('div', {},
+          h('div', { class: 'muted', style: { fontSize: '12.5px' }, text: 'Product' }),
+          h('h2', {}, `${product.set.code} · ${product.set.name}`),
+          h('div', { class: 'ink-2', style: { marginTop: '4px', fontSize: '13px' },
+            text: `${product.items.map((i) => `${num(product.set.lines.find((l) => l.item_id === i.id).qty)} × ${i.item_code}`).join(' + ')} per set` })),
+        h('div', { class: 'detail-figs' },
+          h('div', { class: 'fig' }, h('small', { text: 'Cost per set' }), h('strong', { text: money(product.costPerSet) })))),
+      h('div', { class: 'tabs', role: 'tablist' },
+        product.items.map((i) => h('button', {
+          class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(i.id === it.id),
+          onclick: () => { location.hash = `#/items/${i.id}`; },
+        }, `${i.item_code} · ${i.item_name}`)))) : null;
     const head = h('div', { class: 'detail-head' },
       h('div', {},
         h('div', { class: 'muted', style: { fontSize: '12.5px' }, text: 'Item' }),
@@ -334,7 +388,7 @@ export async function render(root, params) {
       h('label', { class: 'check' }, inactiveBox, 'Show inactive lines'),
       h('div', { class: 'spacer' }),
       count,
-      session.is('owner') ? button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('item_line', 'Item Master Data') }) : null,  // a setting: owner only
+      session.is('owner') ? button('Columns', { iconName: 'columns', onClick: () => openColumnsDialog('item_line', 'Bill of Material') }) : null,  // a setting: owner only
       button('Import', {
         iconName: 'upload',
         onClick: () =>
@@ -361,7 +415,7 @@ export async function render(root, params) {
       ),
       button('Add line', { kind: 'primary', iconName: 'plus', onClick: () => openLineForm(it) }),
     );
-    detail.replaceChildren(h('section', { class: 'card' }, head, toolbar, table.el));
+    detail.replaceChildren(h('section', { class: 'card' }, productHead, head, toolbar, table.el));
   }
 
   async function editNotes(it) {
@@ -379,17 +433,18 @@ export async function render(root, params) {
   }
 
   async function load() {
-    [items, defs] = await Promise.all([api.get('/api/items'), store.fields('item_line')]);
-    const wanted = selectedId || (current && current.id) || (items[0] && items[0].id);
+    [items, sets, defs] = await Promise.all([api.get('/api/items'), api.get('/api/sets'), store.fields('item_line')]);
+    const firstProduct = products().find((p) => p.items.length);
+    const wanted = selectedId || (current && current.id) || (firstProduct && firstProduct.items[0].id) || (items[0] && items[0].id);
     current = wanted && items.some((i) => i.id === wanted) ? await api.get(`/api/items/${wanted}`) : null;
     renderList();
     table.setColumns(tableColumns());
     applyFilter();
     table.setRows(current ? current.lines : []);
     renderDetail();
-    frame.setSubtitle(`${plural(items.length, 'item')}. Component lists in the same layout as the cost break-up sheet.`);
+    frame.setSubtitle(`${plural(sets.length, 'product')} and ${plural(items.length, 'item')}. Component lists in the same layout as the cost break-up sheet.`);
   }
 
   await load();
-  return onDataChanged((entity) => { if (['item', 'part', 'item_line'].includes(entity)) load(); });
+  return onDataChanged((entity) => { if (['item', 'part', 'item_line', 'set'].includes(entity)) load(); });
 }

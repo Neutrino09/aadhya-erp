@@ -40,7 +40,7 @@ def component_totals(item: Item, multiplier=Decimal("1"), into: "OrderedDict[int
     """
     lines = [line for line in item.lines if line.status == ACTIVE]
     if not lines:
-        raise Invalid(f"{item.part.part_no} has no active components in Item Master Data")
+        raise Invalid(f"{item.part.part_no} has no active components in its Bill of Material")
     per_part: "OrderedDict[int, dict]" = into if into is not None else OrderedDict()
     for line in lines:
         entry = per_part.setdefault(
@@ -100,7 +100,7 @@ def requirements(db: Session, item_id: int, qty) -> dict:
 
 def check_producible(item: Item) -> None:
     if item.status != ACTIVE:
-        raise Invalid(f"{item.part.part_no} is inactive in Item Master Data")
+        raise Invalid(f"{item.part.part_no} is inactive in Bill of Material")
     if item.part.status != ACTIVE:
         raise Invalid(f"Part {item.part.part_no} is inactive in Part Master")
 

@@ -19,4 +19,5 @@ for now (Aadish, 13 Oct 2026); the accountant's answers are still wanted (docs/O
 
 ## Status
 1. Party details: built, tested and reviewed on 13 Oct 2026 (see CURRENT_STATE.md). Waiting for Aadish's go to put it online.
-2. to 5.: not started. Suggested order: menu split and Bill of Material rename, then the print, then Purchase, then HR.
+2. Menu split and Bill of Material: built 13 Oct 2026 (see CURRENT_STATE.md), in review.
+3. to 5.: not started. Suggested order: the production print, then Purchase, then HR.

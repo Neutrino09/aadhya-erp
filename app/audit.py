@@ -26,7 +26,7 @@ AREAS = {
     "sale": "Sales",
     "part": "Part Master",
     "party": "Parties",
-    "item": "Item Master Data",
+    "item": "Bill of Material",
     "set": "Sets",
     "user": "Users",
     "login": "Logins",

@@ -12,7 +12,7 @@ from ..models import CustomField
 from .common import Conflict, Invalid, NotFound
 from .tabular import norm
 
-ENTITIES = {"part": "Part Master", "party": "Party Master", "item_line": "Item Master Data"}
+ENTITIES = {"part": "Part Master", "party": "Party Master", "item_line": "Bill of Material"}
 FIELD_TYPES = {"text": "Text", "number": "Number", "date": "Date"}
 
 # Built-in column labels per entity; a custom column can't reuse them. Compared the way the imports match

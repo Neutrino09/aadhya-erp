@@ -138,7 +138,7 @@ class Item(TimestampMixin, Base):
 
 
 class ItemLine(TimestampMixin, Base):
-    """One row of Item Master Data: a component and its quantity per item."""
+    """One row of the Bill of Material (once Item Master Data): a component and its quantity per item."""
 
     __tablename__ = "item_lines"
 

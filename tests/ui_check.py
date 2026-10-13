@@ -445,12 +445,33 @@ async def main():
             assert ws.max_row == 50, ws.max_row  # header + 49 parts
             ok(f"Part Master export: {ws.max_row - 1} parts, columns {header}")
 
-            # ---- Item Master Data: cost footer matches the header
+            # ---- Bill of Material: products on the left; T2 opens to its LH and RH in tabs
             await goto("items/1")
             foot = await pg.locator("tfoot").inner_text()
-            head = await pg.locator(".detail-figs").inner_text()
+            head = await pg.locator(".detail-figs").last.inner_text()  # the item's figures (the product above has its own)
             assert "₹17,547.96" in foot and "₹17,547.96" in head, (foot, head)
-            ok("Item Master Data: footer sum equals cost per item (₹17,547.96)")
+            ok("Bill of Material: footer sum equals cost per item (₹17,547.96)")
+            await goto("items")
+            assert "Bill of Material" in await pg.locator(".page-title").first.inner_text()
+            product = pg.locator(".item-list button", has_text="T2-SET")
+            await product.wait_for()
+            assert "2 items" in await product.inner_text() and "₹35,095.92 per set" in await product.inner_text(), await product.inner_text()
+            assert await pg.locator(".item-list button", has_text="AS-60110").count() == 0  # the list shows products, not every item
+            tabs = pg.locator(".tabs .tab")
+            assert await tabs.count() == 2 and await pg.locator(".tab[aria-selected=true]", has_text="AS-60110").count() == 1
+            await tabs.nth(1).click()
+            await pg.locator(".tab[aria-selected=true]", has_text="AS-60111").wait_for()
+            assert await pg.locator(".detail-head h2", has_text="AS-60111").count() == 1
+            ok("Bill of Material: the list shows the product T2-SET (2 items, ₹35,095.92 per set); it opens to LH and RH tabs")
+            menu_names = await pg.locator("#menu > li > .menu-btn").all_inner_texts()
+            assert [m.strip() for m in menu_names] == ["Home", "New", "Inventory", "Masters", "Sales"], menu_names
+            await pg.click("button.menu-btn:has-text('Masters')")
+            assert [t.strip() for t in await pg.locator(".dropdown:visible .dropdown-item strong").all_inner_texts()] == ["Part Master", "Party Master", "Bill of Material"]
+            await pg.keyboard.press("Escape")
+            await pg.click("button.menu-btn:has-text('Inventory')")
+            assert [t.strip() for t in await pg.locator(".dropdown:visible .dropdown-item strong").all_inner_texts()] == ["Inventory", "Production Planning"]
+            await pg.keyboard.press("Escape")
+            ok("Menu: Home, New, Inventory (Inventory, Production Planning), Masters (Part Master, Party Master, Bill of Material), Sales")
 
             # ---- Record a set, for real: receive two hatracks' worth, record 1 × T2-SET from the screen
             for ln in lines:

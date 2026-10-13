@@ -10,7 +10,7 @@ Decided with Aadish on 6 Oct 2026 (docs/DECISIONS.md):
   exact fraction (e.g. 50/3), so an exact whole number such as 500 is never rounded up to 501.
 * The app only suggests. The owner applies them (one part or all), so a level set by hand never
   changes without the owner.
-* An item that can't be produced (inactive in Item Master Data, or its part inactive) uses nothing,
+* An item that can't be produced (inactive in Bill of Material, or its part inactive) uses nothing,
   even inside a planned set: recording that set is refused anyway (production.check_producible).
 """
 from __future__ import annotations

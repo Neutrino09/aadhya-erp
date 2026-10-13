@@ -1,4 +1,4 @@
-// Module → Part Master, New → Part Create, and the part detail view.
+// Masters → Part Master, New → Part Create, and the part detail view.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
 import { store } from '../store.js';
@@ -147,7 +147,7 @@ export async function openPartView(partId) {
         h('tbody', {}, p.used_in.map((u) => h('tr', { class: u.line_status === 'Active' ? '' : 'dim' },
           h('td', { class: 'cell-main', text: u.item_code }), h('td', { text: u.item_name }), h('td', { class: 'num', text: String(u.sr_no) }),
           h('td', { class: 'num', text: `${num(u.qty)} ${p.unit}` })))))
-    : h('p', { class: 'muted', style: { margin: 0 }, text: 'Not used in any Item Master Data yet.' });
+    : h('p', { class: 'muted', style: { margin: 0 }, text: 'Not used in any Bill of Material yet.' });
 
   const moves = p.transactions.length
     ? h('table', { class: 'data' },
@@ -187,7 +187,7 @@ export async function render(root) {
   let status = 'Active';
 
   const frame = pageFrame(root, {
-    crumbs: 'Module',
+    crumbs: 'Masters',
     title: 'Part Master',
     subtitle: 'Every part the company stocks: components, raw material, consumables and finished goods.',
     actions: [

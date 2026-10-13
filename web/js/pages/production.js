@@ -1,4 +1,4 @@
-// Module → Production Planning: record a finished set (e.g. LH + RH) or a single item, check the components, confirm.
+// Inventory → Production Planning: record a finished set (e.g. LH + RH) or a single item, check the components, confirm.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
 import { combobox } from '../ui/combobox.js';
@@ -117,7 +117,7 @@ function openSetForm(existing, items, onSaved) {
   }
 }
 
-async function openSetsDialog() {
+export async function openSetsDialog() {
   const [sets, allItems] = await Promise.all([api.get('/api/sets'), api.get('/api/items')]);
   const list = dataTable({
     columns: [
@@ -181,7 +181,7 @@ export async function render(root) {
   const canManageSets = session.is('owner', 'accounts');
 
   const frame = pageFrame(root, {
-    crumbs: 'Module',
+    crumbs: 'Inventory',
     title: 'Production Planning',
     subtitle: canRecord
       ? 'Record what was built, check the components, then confirm to update stock.'
