@@ -122,18 +122,30 @@ function openSetForm(existing, items, onSaved) {
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** The sheet that is printed: only this is shown on paper (css: @media print hides everything else). */
+// Quantities have up to 4 decimals: add them as whole numbers of 0.0001 (exact), never as floats.
+const toUnits = (q) => {
+  const [whole, frac = ''] = String(q).split('.');
+  const n = BigInt(whole.replace('-', '') + frac.padEnd(4, '0').slice(0, 4));
+  return String(q).startsWith('-') ? -n : n;
+};
+const fromUnits = (u) => {
+  const neg = u < 0n, a = (neg ? -u : u).toString().padStart(5, '0');
+  return `${neg ? '-' : ''}${a.slice(0, -4)}.${a.slice(-4)}`;
+};
+
 function buildPrintSheet(rows, { company, from, to, printedBy }) {
   const ordered = [...rows].sort((a, b) => a.doc_date.localeCompare(b.doc_date) || a.number.localeCompare(b.number));
   const totals = new Map();
   for (const r of ordered) {
-    const t = totals.get(r.item_code) || { name: r.item_name, unit: r.unit, qty: 0 };
-    t.qty += Number(r.qty);
+    const t = totals.get(r.item_code) || { name: r.item_name, unit: r.unit, units: 0n };
+    t.units += toUnits(r.qty);
     totals.set(r.item_code, t);
   }
   const cell = (text, cls) => h('td', { class: cls || '', text });
   return h('div', { class: 'print-sheet' },
     h('h1', { text: `${company}: production history` }),
-    h('p', { class: 'print-meta', text: `Period: ${date(from)} to ${date(to)} · ${plural(ordered.length, 'entry', 'entries')} · printed ${dateTime(new Date().toISOString())} by ${printedBy}` }),
+    h('p', { class: 'print-meta', text: `Period: ${date(from)} to ${date(to)} · ${plural(ordered.length, 'entry', 'entries')} · printed ${new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} by ${printedBy}` }),
+    ...(rows.length >= 5000 ? [h('p', { class: 'print-meta', text: 'INCOMPLETE: this period has more entries than fit; only the newest 5,000 are shown and the totals are for those only.' })] : []),
     h('table', {},
       h('thead', {}, h('tr', {}, ['Date', 'PRD No.', 'Item', 'Qty', 'From set', 'Recorded by', 'Note'].map((t, i) => h('th', { class: i === 3 ? 'num' : '', text: t })))),
       h('tbody', {}, ordered.map((r) => h('tr', {},
@@ -143,7 +155,7 @@ function buildPrintSheet(rows, { company, from, to, printedBy }) {
     h('table', { class: 'print-totals' },
       h('thead', {}, h('tr', {}, [h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Quantity' })])),
       h('tbody', {}, [...totals.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([code, t]) =>
-        h('tr', {}, cell(`${code} · ${t.name}`), cell(`${num(t.qty)} ${t.unit}`, 'num'))))));
+        h('tr', {}, cell(`${code} · ${t.name}`), cell(`${num(fromUnits(t.units))} ${t.unit}`, 'num'))))));
 }
 
 async function openPrintDialog() {
