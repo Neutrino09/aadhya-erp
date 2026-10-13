@@ -100,7 +100,7 @@ def requirements(db: Session, item_id: int, qty) -> dict:
 
 def check_producible(item: Item) -> None:
     if item.status != ACTIVE:
-        raise Invalid(f"{item.part.part_no} is inactive in Bill of Material")
+        raise Invalid(f"{item.part.part_no} is inactive in the Bill of Material")
     if item.part.status != ACTIVE:
         raise Invalid(f"Part {item.part.part_no} is inactive in Part Master")
 

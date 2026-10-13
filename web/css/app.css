@@ -730,7 +730,7 @@ table.data.dense th { padding: 9px 10px; }
 .item-list .il-code { font-weight: 600; display: flex; gap: 8px; align-items: center; }
 .item-list .il-name { color: var(--ink-2); font-size: 13px; }
 .item-list .il-meta { color: var(--ink-3); font-size: 12px; }
-.item-list .il-heading { padding: 10px 12px 2px; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.item-list .il-heading { padding: 10px 12px 2px; font-size: 12px; font-weight: 700; color: var(--ink-3); flex: 1 1 100%; }
 .item-list button:disabled { opacity: 0.55; cursor: not-allowed; }
 .detail-head { display: flex; gap: 16px; align-items: flex-start; padding: 16px 18px 12px; flex-wrap: wrap; }
 .detail-head h2 { margin: 0; font-size: 18px; font-weight: 600; }

@@ -463,6 +463,18 @@ async def main():
             await pg.locator(".tab[aria-selected=true]", has_text="AS-60111").wait_for()
             assert await pg.locator(".detail-head h2", has_text="AS-60111").count() == 1
             ok("Bill of Material: the list shows the product T2-SET (2 items, ₹35,095.92 per set); it opens to LH and RH tabs")
+            # two products can share an item: each opens as itself
+            lh_item = next(i for i in get("/api/items") if i["item_code"] == "AS-60110")
+            spare = post("/api/sets", {"code": "Z-SPARE-LH", "name": "Spare LH hatrack", "notes": "", "lines": [{"item_id": lh_item["id"], "qty": 1}]})
+            await goto("items")
+            await pg.locator(".item-list button", has_text="Z-SPARE-LH").click()
+            await pg.locator(".detail-head h2", has_text="Z-SPARE-LH").wait_for()
+            assert await pg.locator(".tabs .tab").count() == 1
+            await pg.locator(".item-list button", has_text="T2-SET").click()
+            await pg.locator(".detail-head h2", has_text="T2-SET").wait_for()
+            assert await pg.locator(".tabs .tab").count() == 2
+            post(f"/api/sets/{spare['id']}/status", {"status": "Inactive"})  # out of the way of the production steps below
+            ok("Bill of Material: a second product that shares the LH item opens as itself, not as T2-SET")
             menu_names = await pg.locator("#menu > li > .menu-btn").all_inner_texts()
             assert [m.strip() for m in menu_names] == ["Home", "New", "Inventory", "Masters", "Sales"], menu_names
             await pg.click("button.menu-btn:has-text('Masters')")

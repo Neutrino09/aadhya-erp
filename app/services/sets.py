@@ -79,7 +79,7 @@ def _clean_lines(db: Session, lines: list[dict], current_item_ids: set[int]) -> 
             raise Invalid(f"{item.part.part_no} is in the set twice. Put it in once, with the quantity per set.")
         seen.add(item.id)
         if item.status != ACTIVE and item.id not in current_item_ids:
-            raise Invalid(f"{item.part.part_no} is inactive in Bill of Material")
+            raise Invalid(f"{item.part.part_no} is inactive in the Bill of Material")
         qty = q4(line["qty"])
         if qty <= 0:
             raise Invalid(f"Quantity of {item.part.part_no} per set must be greater than 0")

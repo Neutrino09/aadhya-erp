@@ -195,7 +195,8 @@ async function deleteItem(item) {
   }
 }
 
-export async function render(root, params) {
+export async function render(root, params, query) {
+  const selectedSet = query && query.get('set') ? Number(query.get('set')) : null;
   let items = [];
   let sets = [];
   let current = null;
@@ -225,10 +226,20 @@ export async function render(root, params) {
       .sort((a, b) => (a.status !== 'Active') - (b.status !== 'Active') || a.code.localeCompare(b.code))
       .map((s) => {
         const parts = s.lines.map((l) => ({ line: l, item: lookup.get(l.item_id) })).filter((x) => x.item);
-        return { set: s, items: parts.map((x) => x.item), costPerSet: parts.reduce((sum, x) => sum + x.item.total_cost * x.line.qty, 0) };
+        const active = parts.filter((x) => x.item.status === 'Active');  // an inactive item can't be produced: not in the cost
+        return {
+          set: s, items: parts.map((x) => x.item), inactiveItems: parts.length - active.length,
+          costPerSet: active.reduce((sum, x) => sum + x.item.total_cost * x.line.qty, 0),
+        };
       });
   }
-  const productOf = (itemId) => products().find((p) => p.items.some((i) => i.id === itemId)) || null;
+  // The product shown for an item: the one chosen in the address (?set=ID) when the item belongs to it, else the first one
+  // (two products can share an item, e.g. T2-SET and a "LH only" set).
+  const productOf = (itemId) => {
+    const all = products().filter((p) => p.items.some((i) => i.id === itemId));
+    return all.find((p) => p.set.id === selectedSet) || all[0] || null;
+  };
+  const hashFor = (itemId, setId) => `#/items/${itemId}?set=${setId}`;
   const looseItems = () => {
     const inProduct = new Set(products().flatMap((p) => p.items.map((i) => i.id)));
     return items.filter((i) => !inProduct.has(i.id));
@@ -336,11 +347,11 @@ export async function render(root, params) {
             'aria-current': String(Boolean(here && here.set.id === p.set.id)),
             disabled: !p.items.length,
             title: p.items.length ? '' : 'This product has no items yet: add them under Products (sets).',
-            onclick: () => { location.hash = `#/items/${p.items[0].id}`; },
+            onclick: () => { location.hash = hashFor(p.items[0].id, p.set.id); },
           },
           h('span', { class: 'il-code' }, p.set.code, p.set.status !== 'Active' ? chip('Inactive') : null),
           h('span', { class: 'il-name', text: p.set.name }),
-          h('span', { class: 'il-meta', text: `${plural(p.items.length, 'item')} · ${money(p.costPerSet)} per set` })),
+          h('span', { class: 'il-meta', text: `${plural(p.items.length, 'item')} · ${money(p.costPerSet)} per set${p.inactiveItems ? ` (${plural(p.inactiveItems, 'inactive item')} not counted)` : ''}` })),
         )),
       ...(loose.length ? [h('li', { class: 'il-heading', text: 'Items not in a product' }), ...loose.map(itemButton)] : []),
     );
@@ -367,7 +378,7 @@ export async function render(root, params) {
       h('div', { class: 'tabs', role: 'tablist' },
         product.items.map((i) => h('button', {
           class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(i.id === it.id),
-          onclick: () => { location.hash = `#/items/${i.id}`; },
+          onclick: () => { location.hash = hashFor(i.id, product.set.id); },
         }, `${i.item_code} · ${i.item_name}`)))) : null;
     const head = h('div', { class: 'detail-head' },
       h('div', {},

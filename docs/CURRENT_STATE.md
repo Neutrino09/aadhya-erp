@@ -4,9 +4,9 @@ Last updated 3 Oct 2026 (Phase 0). Runs on Aadish's Mac only (Postgres.app with 
 
 ## What the app does
 - Home dashboard (live, refreshes every 15 s): stock value, critical stock value, total sales, total items, low stock, out of stock, stock by category, recent movements, recent sales.
-- New: Part Create, Party Create. Module: Part Master, Party Master, Item Master Data, Inventory, Production Planning. Sales: one-line sale entries.
+- New: Part Create, Party Create. Inventory menu: Inventory, Production Planning. Masters menu: Part Master, Party Master, Bill of Material. Sales: one-line sale entries.
 - Part/Party Master: create, edit, search, filter, sort, Excel/CSV import (check first, all-or-nothing), Excel export, Active/Inactive. Used parts cannot be deleted.
-- Item Master Data in the cost break-up layout: Sr. No., Part No., Component Name, Material, Qty, Unit, Rate/nos, Cost (= Qty x Rate), Remark. Columns button adds custom text/number/date columns.
+- Bill of Material (once Item Master Data) in the cost break-up layout: Sr. No., Part No., Component Name, Material, Qty, Unit, Rate/nos, Cost (= Qty x Rate), Remark. Columns button adds custom text/number/date columns.
 - Inventory: Stock In (invoice/GRN no., rate), stock-count adjustments (reason required), low and critical levels, movement history, stock-count import.
 - Production Planning: "Record a set" (LH + RH in one all-or-nothing step, stock of the whole set checked first, errors name the first three short parts) and a Single item tab.
 - Sets: create, edit, deactivate. T2-SET = 1 x AS-60110 (LH) + 1 x AS-60111 (RH).

@@ -296,7 +296,7 @@ export async function render(root) {
       if (!setId) return clearCheck(null);
       if (!(q > 0)) return clearCheck(strip('error', 'Enter a number of sets greater than 0.'));
     } else {
-      if (!itemBox.value) return clearCheck(items.length ? null : strip('info', 'No active items yet. Create one in Module → Item Master Data first.'));
+      if (!itemBox.value) return clearCheck(items.length ? null : strip('info', 'No active items yet. Create one in Masters → Bill of Material first (ask the office if you cannot open it).'));
       if (!(q > 0)) return clearCheck(strip('error', 'Enter a production quantity greater than 0.'));
     }
     reqTable.el.classList.add('loading');
