@@ -22,6 +22,7 @@ from ..models import (
 )
 from .common import Conflict, Invalid, NotFound, dec, key_of
 from .fields import clean_extra
+from .party_rules import DETAIL_FIELDS, clean_details
 from .reorder import clean_lead_days, clean_source
 
 PARTY_TYPES = ["Customer", "Supplier", "Customer & Supplier", "Job Worker", "Other"]
@@ -169,8 +170,24 @@ def _check_party_code_free(db: Session, code: str, exclude_id: int | None = None
         raise Conflict(f"Party Code {existing.party_code} is already used by '{existing.party_name}'")
 
 
+def party_details(party: Party | None) -> dict[str, Any]:
+    """The stored GST, address, payment and bank fields of a party (empty for a new one)."""
+    return {f: getattr(party, f) for f in DETAIL_FIELDS} if party is not None else {}
+
+
+def _check_gstin_free(db: Session, gstin: str, exclude_id: int | None = None) -> None:
+    if not gstin:
+        return
+    other = db.execute(select(Party).where(Party.gstin == gstin)).scalars().first()
+    if other is not None and other.id != exclude_id:
+        raise Conflict(f"GSTIN {gstin} is already used by {other.party_code} · {other.party_name}. "
+                       "One party can be both customer and supplier: set its type to Customer & Supplier")
+
+
 def create_party(db: Session, data: dict[str, Any]) -> Party:
     _check_party_code_free(db, data["party_code"])
+    details = clean_details({f: data[f] for f in DETAIL_FIELDS if f in data})
+    _check_gstin_free(db, details.get("gstin", ""))
     party = Party(
         party_code=data["party_code"],
         party_code_key=key_of(data["party_code"]),
@@ -181,13 +198,14 @@ def create_party(db: Session, data: dict[str, Any]) -> Party:
         email=data.get("email", ""),
         status=data.get("status", ACTIVE),
         extra=clean_extra(db, "party", data.get("extra")),
+        **{f: v for f, v in details.items() if v is not None},
     )
     db.add(party)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise Conflict(f"Party Code {data['party_code']} already exists") from exc
+        raise Conflict("This Party Code or GSTIN is already used by another party") from exc
     return party
 
 
@@ -201,7 +219,17 @@ def update_party(db: Session, party: Party, data: dict[str, Any]) -> Party:
             setattr(party, field, data[field])
     if "extra" in data:
         party.extra = clean_extra(db, "party", data["extra"], party.extra)
-    db.flush()
+    given = {f: data[f] for f in DETAIL_FIELDS if f in data}
+    if given:
+        details = clean_details(given, party_details(party))
+        _check_gstin_free(db, details.get("gstin", party.gstin), exclude_id=party.id)
+        for field, value in details.items():
+            setattr(party, field, value)
+    try:
+        db.flush()
+    except IntegrityError as exc:  # two people saving the same GSTIN at once
+        db.rollback()
+        raise Conflict("This GSTIN is already used by another party") from exc
     return party
 
 

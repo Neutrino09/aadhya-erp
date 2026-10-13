@@ -13,10 +13,17 @@ import { openPopMenu } from '../ui/popmenu.js';
 import { dataTable } from '../ui/table.js';
 import { toast } from '../ui/toast.js';
 
+// Bank details can be changed by the owner only (the server checks it again); Accounts see them but can't edit.
+const canEditBank = () => session.is('owner');
+const BANK_KEYS = ['bank_account_name', 'bank_name', 'bank_account_no', 'bank_ifsc', 'bank_branch'];
+const DETAIL_KEYS = ['gstin', 'pan', 'state_code', 'msme_category', 'udyam_no', 'address', 'city', 'pincode', 'payment_days', 'payment_terms'];
+
 export async function openPartyForm(party = null) {
   const [meta, defs] = await Promise.all([store.meta(), store.fields('party')]);
+  const bankReadonly = !canEditBank();
   const form = buildForm(
     [
+      { section: 'Business' },
       { key: 'party_code', label: 'Party Code', required: true, maxlength: 40, placeholder: 'e.g. FML', hint: 'Must be unique.' },
       { key: 'party_name', label: 'Party Name', required: true, maxlength: 200, placeholder: 'e.g. Force Motors Ltd' },
       { key: 'party_type', label: 'Party Type', type: 'select', required: true, options: meta.party_types, placeholder: 'Choose type' },
@@ -26,6 +33,26 @@ export async function openPartyForm(party = null) {
         key: 'email', label: 'Email', maxlength: 160, placeholder: 'name@company.com',
         validate: (v) => (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? 'Email doesn’t look right' : ''),
       },
+      { section: 'Tax and registration' },
+      { key: 'gstin', label: 'GSTIN', maxlength: 15, placeholder: '15 characters', hint: 'The state and PAN fill in from it. Leave empty for an unregistered party.',
+        validate: (v) => (v && !/^[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z]Z[0-9A-Za-z]$/.test(v.trim()) ? 'GSTIN must be 15 characters, like 23ABCDE1234F1Z5' : '') },
+      { key: 'state_code', label: 'State', type: 'select', placeholder: 'Not set', options: (meta.states || []).map((x) => ({ value: x.code, label: `${x.code} · ${x.name}` })) },
+      { key: 'pan', label: 'PAN', maxlength: 10, placeholder: '10 characters' },
+      { key: 'msme_category', label: 'MSME category', type: 'select', placeholder: 'Not an MSME / not known', options: meta.msme_categories || [] },
+      { key: 'udyam_no', label: 'Udyam number', maxlength: 25, placeholder: 'UDYAM-MP-00-0000000' },
+      { section: 'Address' },
+      { key: 'address', label: 'Address', type: 'textarea', span: 2, maxlength: 500 },
+      { key: 'city', label: 'City', maxlength: 80 },
+      { key: 'pincode', label: 'Pincode', maxlength: 6, placeholder: '6 digits' },
+      { section: 'Payment terms' },
+      { key: 'payment_days', label: 'Payment days', type: 'number', min: 0, step: 1, placeholder: 'e.g. 30', hint: 'Days allowed to pay after the invoice.' },
+      { key: 'payment_terms', label: 'Payment terms (note)', maxlength: 200, placeholder: 'e.g. 30 days from invoice, by bank transfer' },
+      { section: bankReadonly ? 'Bank details (only the owner can change these)' : 'Bank details' },
+      { key: 'bank_account_name', label: 'Account holder', maxlength: 120, readonly: bankReadonly },
+      { key: 'bank_name', label: 'Bank name', maxlength: 120, readonly: bankReadonly },
+      { key: 'bank_account_no', label: 'Account number', maxlength: 18, readonly: bankReadonly, placeholder: '9 to 18 digits' },
+      { key: 'bank_ifsc', label: 'IFSC', maxlength: 11, readonly: bankReadonly, placeholder: 'e.g. HDFC0001234' },
+      { key: 'bank_branch', label: 'Branch', maxlength: 120, readonly: bankReadonly },
       ...extraFields(defs),
     ],
     party || {},
@@ -38,6 +65,15 @@ export async function openPartyForm(party = null) {
     actions: [button('Cancel', { onClick: () => dlg.close() }), button(party ? 'Save' : 'Create Party', { kind: 'primary', onClick: save })],
   });
   form.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save(); } });
+  // A full GSTIN fills in the state and the PAN when they are empty (the server checks them again).
+  form.controls.gstin.input.addEventListener('change', () => {
+    const g = String(form.get('gstin') || '').trim().toUpperCase();
+    form.set('gstin', g);
+    if (g.length === 15) {
+      if (!form.get('state_code') && (meta.states || []).some((x) => x.code === g.slice(0, 2))) form.set('state_code', g.slice(0, 2));
+      if (!form.get('pan')) form.set('pan', g.slice(2, 12));
+    }
+  });
 
   async function save() {
     msg.replaceChildren();
@@ -47,6 +83,8 @@ export async function openPartyForm(party = null) {
       party_code: v.party_code, party_name: v.party_name, party_type: v.party_type, contact_person: v.contact_person,
       phone: v.phone, email: v.email, status: party ? party.status : 'Active', extra: v.extra,
     };
+    for (const k of DETAIL_KEYS) body[k] = v[k];
+    if (canEditBank()) for (const k of BANK_KEYS) body[k] = v[k];  // Accounts don't send them: left as they are
     dlg.setBusy(true);
     try {
       const saved = party ? await api.put(`/api/parties/${party.id}`, body) : await api.post('/api/parties', body);
@@ -102,9 +140,16 @@ async function remove(party) {
 
 async function openPartyView(party) {
   const defs = await store.fields('party');
+  const dash = (x) => (x === null || x === undefined || x === '' ? '—' : String(x));
+  const address = [party.address, [party.city, party.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const terms = [party.payment_days === null ? '' : `${party.payment_days} days`, party.payment_terms].filter(Boolean).join(' · ');
   const pairs = [
     ['Party Code', party.party_code], ['Party Name', party.party_name], ['Party Type', party.party_type],
     ['Contact Person', party.contact_person || '—'], ['Phone Number', party.phone || '—'], ['Email', party.email || '—'],
+    ['GSTIN', dash(party.gstin)], ['PAN', dash(party.pan)], ['State', party.state ? `${party.state_code} · ${party.state}` : '—'],
+    ['MSME', [party.msme_category, party.udyam_no].filter(Boolean).join(' · ') || '—'],
+    ['Address', dash(address)], ['Payment terms', dash(terms)],
+    ['Bank', party.bank_account_no ? `${dash(party.bank_account_name)} · ${dash(party.bank_name)} · ${party.bank_account_no} · ${dash(party.bank_ifsc)}${party.bank_branch ? ` · ${party.bank_branch}` : ''}` : '—'],
     ['Status', statusChip(party.status)],
     ...defs.filter((d) => party.extra?.[d.key] !== undefined).map((d) => [d.label, String(party.extra[d.key])]),
   ];
@@ -137,7 +182,7 @@ export async function render(root) {
           openImportDialog({
             title: 'Import parties',
             endpoint: '/api/parties/import',
-            help: 'Rows are matched on Party Code. Needed columns: Party Code, Party Name, Party Type (Contact Person, Phone Number, Email and Status optional).',
+            help: 'Rows are matched on Party Code. Needed columns: Party Code, Party Name, Party Type. Optional: Contact Person, Phone Number, Email, Status, GSTIN, PAN, State, MSME Category, Udyam Number, Address, City, Pincode, Payment Days, Payment Terms. Bank columns (Account Holder, Bank Name, Account Number, IFSC, Branch) are read only when the owner imports. Tip: Export gives you a file in the right format.',
             summary: (r) => `${r.created} new, ${r.updated} updated, ${r.unchanged} unchanged`,
             onDone: () => notifyChanged('party'),
           }),
@@ -163,7 +208,7 @@ export async function render(root) {
     rows: [],
     onRowClick: (r) => openPartyView(r),
     rowClass: (r) => (r.status === 'Active' ? '' : 'dim'),
-    searchText: (r) => `${r.party_code} ${r.party_name} ${r.contact_person} ${r.phone} ${r.email} ${Object.values(r.extra || {}).join(' ')}`,
+    searchText: (r) => `${r.party_code} ${r.party_name} ${r.contact_person} ${r.phone} ${r.email} ${r.gstin} ${r.city} ${Object.values(r.extra || {}).join(' ')}`,
     sort: { key: 'party_code', dir: 1 },
     empty: (q, total) =>
       total
@@ -180,6 +225,9 @@ export async function render(root) {
     { key: 'contact_person', label: 'Contact Person' },
     { key: 'phone', label: 'Phone Number', render: (r) => h('span', { class: 'nowrap', text: r.phone }) },
     { key: 'email', label: 'Email' },
+    { key: 'gstin', label: 'GSTIN', render: (r) => h('span', { class: 'nowrap', text: r.gstin || '' }) },
+    { key: 'state', label: 'State', render: (r) => r.state || '' },
+    { key: 'payment_days', label: 'Payment days', align: 'num', sortValue: (r) => r.payment_days ?? -1, render: (r) => (r.payment_days === null ? '' : String(r.payment_days)) },
     ...defs.map((d) => ({ key: `x_${d.key}`, label: d.label, align: d.type === 'number' ? 'num' : '',
       sortValue: (r) => r.extra?.[d.key] ?? '', render: (r) => String(r.extra?.[d.key] ?? '') })),
     { key: 'status', label: 'Status', render: (r) => statusChip(r.status) },

@@ -569,9 +569,9 @@ def _every_change(team):
     do(accounts, "DELETE", f"/api/parties/{p['id']}")
 
     # columns
-    f = do(owner, "POST", "/api/fields", json={"entity": "party", "label": "GSTIN", "type": "text"})[0].json()
-    _, e = do(owner, "PUT", f"/api/fields/{f['id']}", json={"label": "GST No."})
-    assert e.action == "settings.column_edit" and e.details["changed"] == {"label": ["GSTIN", "GST No."]}
+    f = do(owner, "POST", "/api/fields", json={"entity": "party", "label": "Transporter", "type": "text"})[0].json()
+    _, e = do(owner, "PUT", f"/api/fields/{f['id']}", json={"label": "Preferred Transporter"})
+    assert e.action == "settings.column_edit" and e.details["changed"] == {"label": ["Transporter", "Preferred Transporter"]}
 
     # stock, production, sets, sales
     _fill_for_sets(owner, 2)

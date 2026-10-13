@@ -10,6 +10,13 @@ for now (Aadish, 13 Oct 2026); the accountant's answers are still wanted (docs/O
 4. **Module menu**: a new "Purchase" section holding everything that was under Module except Inventory, to keep it sorted.
 5. **Module menu**: a new "HR" section for staff and worker wages and attendance.
 
+## Answers (13 Oct 2026)
+- Party fields: "the things I mentioned so far" (GST, MSME, bank details, payment terms, supplier / vendor / both); more can follow. Only the owner edits bank details.
+- Bill of Material: T2 opens to its LH and RH lists, as now; URBANIA has the same LH + RH structure.
+- Print: the user chooses the period to print from the history.
+- Purchase: separate Purchase from Inventory, as Sales is already its own section.
+- HR: monthly salary for now; attendance entered by hand for now.
+
 ## Status
-Nothing started. Questions to answer before each one are in the chat of 13 Oct 2026 and are copied into
-docs/OPEN_QUESTIONS.md as each item is picked up.
+1. Party details: built, tested and reviewed on 13 Oct 2026 (see CURRENT_STATE.md). Waiting for Aadish's go to put it online.
+2. to 5.: not started. Suggested order: menu split and Bill of Material rename, then the print, then Purchase, then HR.

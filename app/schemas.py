@@ -55,6 +55,23 @@ class PartyIn(_Model):
     email: str = Field(default="", max_length=160)
     status: Status = "Active"
     extra: dict[str, Any] = Field(default_factory=dict)
+    # Details (GST, MSME, address, payment terms, bank). Left out of a request = unchanged; "" clears. Checked in
+    # services/party_rules.py. The bank ones can be changed by the owner only (routers/parties.py).
+    gstin: Optional[str] = Field(default=None, max_length=40)
+    pan: Optional[str] = Field(default=None, max_length=40)
+    state_code: Optional[str] = Field(default=None, max_length=60)
+    msme_category: Optional[str] = Field(default=None, max_length=20)
+    udyam_no: Optional[str] = Field(default=None, max_length=40)
+    address: Optional[str] = Field(default=None, max_length=1000)
+    city: Optional[str] = Field(default=None, max_length=200)
+    pincode: Optional[str] = Field(default=None, max_length=20)
+    payment_days: Optional[int] = Field(default=None, ge=0, le=365)
+    payment_terms: Optional[str] = Field(default=None, max_length=400)
+    bank_account_name: Optional[str] = Field(default=None, max_length=300)
+    bank_name: Optional[str] = Field(default=None, max_length=300)
+    bank_account_no: Optional[str] = Field(default=None, max_length=60)
+    bank_ifsc: Optional[str] = Field(default=None, max_length=40)
+    bank_branch: Optional[str] = Field(default=None, max_length=300)
 
     @field_validator("party_code")
     @classmethod
@@ -215,6 +232,19 @@ FIELD_LABELS = {
     "min_level": "Low stock level",
     "critical_level": "Critical level",
     "source": "Source",
+    "gstin": "GSTIN",
+    "pan": "PAN",
+    "state_code": "State",
+    "msme_category": "MSME category",
+    "udyam_no": "Udyam number",
+    "pincode": "Pincode",
+    "payment_days": "Payment days",
+    "payment_terms": "Payment terms",
+    "bank_account_name": "Account holder",
+    "bank_name": "Bank name",
+    "bank_account_no": "Bank account number",
+    "bank_ifsc": "IFSC",
+    "bank_branch": "Bank branch",
     "lead_days": "Delivery days",
     "monthly_plan": "Sets a month",
     "safety_days": "Safety days",

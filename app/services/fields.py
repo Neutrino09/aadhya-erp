@@ -25,7 +25,15 @@ BUILT_IN_LABELS = {
              "unit of measure",
              # source and delivery days (migration 0007)
              "source", "delivery days", "delivery time (days)", "lead days", "lead time", "lead time (days)"},
-    "party": {"party code", "party name", "party type", "contact person", "phone number", "phone", "email", "status"},
+    "party": {"party code", "party name", "party type", "contact person", "phone number", "phone", "email", "status",
+              # every header the Party Master import reads (routers/parties.IMPORT_COLUMNS; a test keeps them in step)
+              "code", "customer code", "vendor code", "name", "customer name", "vendor name", "customer/vendor name",
+              "type", "contact", "mobile", "contact number", "e-mail", "email id",
+              "gstin", "gst no", "gst number", "gstin/uin", "pan", "pan no", "state", "state code", "msme",
+              "msme category", "udyam no", "udyam number", "udyam", "address", "city", "pincode", "pin code", "pin",
+              "zip", "payment days", "credit days", "payment terms (days)", "payment terms", "account holder",
+              "bank account name", "bank", "bank name", "account no", "account number", "bank account no",
+              "bank account number", "ifsc", "ifsc code", "branch", "bank branch"},
     "item_line": {
         "sr no", "part no", "component name", "material", "qty", "unit", "rate/nos", "rate", "cost", "remark", "status",
     },

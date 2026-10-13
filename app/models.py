@@ -30,6 +30,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -82,6 +83,11 @@ class Party(TimestampMixin, Base):
     """Customers, suppliers and other business parties."""
 
     __tablename__ = "parties"
+    # One GSTIN belongs to one party (a customer who is also a supplier is one party of type "Customer & Supplier").
+    __table_args__ = (
+        Index("uq_parties_gstin", "gstin", unique=True, postgresql_where=text("gstin <> ''"),
+              sqlite_where=text("gstin <> ''")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     party_code: Mapped[str] = mapped_column(String(40), nullable=False)
@@ -93,6 +99,23 @@ class Party(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(10), nullable=False, default=ACTIVE)
     extra: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # GST, MSME, address and payment terms (migration 0008). Formats are checked in services/party_rules.py.
+    gstin: Mapped[str] = mapped_column(String(15), nullable=False, default="", server_default="")
+    pan: Mapped[str] = mapped_column(String(10), nullable=False, default="", server_default="")
+    state_code: Mapped[str] = mapped_column(String(2), nullable=False, default="", server_default="")
+    msme_category: Mapped[str] = mapped_column(String(10), nullable=False, default="", server_default="")
+    udyam_no: Mapped[str] = mapped_column(String(25), nullable=False, default="", server_default="")
+    address: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    city: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    pincode: Mapped[str] = mapped_column(String(6), nullable=False, default="", server_default="")
+    payment_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    payment_terms: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    # Bank details: only the owner changes them (routers/parties.py); the audit trail keeps only the last 4 digits.
+    bank_account_name: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    bank_name: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    bank_account_no: Mapped[str] = mapped_column(String(18), nullable=False, default="", server_default="")
+    bank_ifsc: Mapped[str] = mapped_column(String(11), nullable=False, default="", server_default="")
+    bank_branch: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
 
 
 class Item(TimestampMixin, Base):

@@ -243,6 +243,30 @@ async def main():
             await toast("Party FML created")
             ok("Party Create: email check, then create")
 
+            # ---- Party details: a mistyped GSTIN is refused; a right one fills state and PAN; the owner saves bank details
+            await goto("parties")
+            await pg.locator("tr", has_text="FML").get_by_title("Edit", exact=True).click()
+            await dialog_ready()
+            await dlg.get_by_label("GSTIN").fill("27AAPFU0939F1ZX")  # looks right, but its last character doesn't match
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await dlg.locator(".strip.error", has_text="doesn't look right").wait_for()
+            await dlg.get_by_label("GSTIN").fill("27aapfu0939f1zv")
+            await dlg.get_by_label("GSTIN").press("Tab")
+            assert await dlg.get_by_label("State", exact=True).input_value() == "27"
+            assert await dlg.get_by_label("PAN", exact=True).input_value() == "AAPFU0939F"
+            await dlg.get_by_label("Payment days").fill("30")
+            await dlg.get_by_label("Account holder").fill("Force Motors Ltd")
+            await dlg.get_by_label("Bank name").fill("HDFC Bank")
+            await dlg.get_by_label("Account number").fill("50100123456789")
+            await dlg.get_by_label("IFSC").fill("HDFC0001234")
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("Party FML saved")
+            fml = next(p for p in get("/api/parties") if p["party_code"] == "FML")
+            assert (fml["gstin"], fml["state_code"], fml["pan"], fml["payment_days"], fml["bank_ifsc"]) == \
+                ("27AAPFU0939F1ZV", "27", "AAPFU0939F", 30, "HDFC0001234"), fml
+            await pg.locator("tr", has_text="FML").locator("td", has_text="27AAPFU0939F1ZV").wait_for()
+            ok("Party details: a mistyped GSTIN is refused; the right one fills state and PAN; bank details and payment days saved")
+
             # ---- Inventory: import opening stock (title row above header)
             await goto("inventory")
             await pg.click("button:has-text('Import stock count')")
@@ -632,6 +656,18 @@ async def main():
                     assert await pg.locator(".page-title").first.inner_text(), screen
                     if role == "viewer":
                         assert "₹" not in await pg.locator("#view").inner_text(), screen
+                if role == "accounts":  # sees the bank details of a party but can't change them (the server refuses too)
+                    await goto("parties")
+                    await pg.locator("tr", has_text="FML").get_by_title("Edit", exact=True).click()
+                    await dialog_ready()
+                    account = dlg.get_by_label("Account number")
+                    assert await account.input_value() == "50100123456789"
+                    assert await account.get_attribute("readonly") is not None
+                    assert await dlg.get_by_label("IFSC").get_attribute("readonly") is not None
+                    await dlg.get_by_label("Payment days").fill("45")  # everything else is theirs to change
+                    await dlg.locator(".dialog-foot .btn.primary").click()
+                    await toast("Party FML saved")
+                    assert next(p for p in get("/api/parties") if p["party_code"] == "FML")["bank_account_no"] == "50100123456789"
                 refused = [e for e in errors[before:] if "status of 403" in e]
                 assert not refused, (role, refused)
                 if role == "viewer":
@@ -711,9 +747,9 @@ async def main():
             assert await pg.evaluate(theme) is None
             ok("Screen: dark by default; Bright screen is kept after a reload; Dark screen switches back")
 
-            # 409s are the expected refusals above (duplicate Part No., sale beyond stock);
+            # 409s are the expected refusals above (duplicate Part No., sale beyond stock), a 422 the mistyped GSTIN;
             # 401s are the login screen asking who you are (before logging in, the wrong password)
-            unexpected = [e for e in errors if "status of 409" not in e and "status of 401" not in e]
+            unexpected = [e for e in errors if "status of 409" not in e and "status of 401" not in e and "status of 422" not in e]
             assert not unexpected, unexpected
             ok(f"no unexpected browser errors ({len(errors)} expected 401/409 refusals logged)")
             await browser.close()

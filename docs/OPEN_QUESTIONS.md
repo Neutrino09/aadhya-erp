@@ -24,6 +24,10 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 - Payments: payment modes, advances, part payments, credit notes or returns?
 - Dispatch: is there a delivery challan, and does dispatch happen before or after the invoice?
 
+## Party details (13 Oct 2026)
+- More fields wanted on a party besides GST, MSME, address, payment terms, bank details and type? (Aadish: "the things I mentioned so far", more later.)
+- Did "only the owner can edit details" mean bank details only (as built), or every party detail?
+
 ## From the first build (still open)
 - Four flagged rates and units: ABS10003 rate 3.07 (looks like kg), AM10303 rate 0, AP10003 Lens Cover unit, WF10001/WF10002 fabric unit.
 - Opening stock count for every part, and low and critical levels.

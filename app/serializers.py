@@ -13,6 +13,7 @@ from typing import Any, Optional
 from .models import Inventory, Item, ItemLine, ItemSet, Part, Party, ProductionOrder, Sale, StockTransaction
 from .services.common import STOCK_STATUS_LABELS, dec, f2, f4, stock_status
 from .services.inventory import TXN_LABELS
+from .services.party_rules import state_name
 
 
 def _ts(value) -> Optional[str]:
@@ -54,6 +55,22 @@ def party_out(party: Party, in_use: bool = False) -> dict[str, Any]:
         "email": party.email,
         "status": party.status,
         "extra": party.extra or {},
+        "gstin": party.gstin,
+        "pan": party.pan,
+        "state_code": party.state_code,
+        "state": state_name(party.state_code),
+        "msme_category": party.msme_category,
+        "udyam_no": party.udyam_no,
+        "address": party.address,
+        "city": party.city,
+        "pincode": party.pincode,
+        "payment_days": party.payment_days,
+        "payment_terms": party.payment_terms,
+        "bank_account_name": party.bank_account_name,
+        "bank_name": party.bank_name,
+        "bank_account_no": party.bank_account_no,
+        "bank_ifsc": party.bank_ifsc,
+        "bank_branch": party.bank_branch,
         "in_use": in_use,
         "created_at": _ts(party.created_at),
         "updated_at": _ts(party.updated_at),
