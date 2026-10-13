@@ -275,7 +275,7 @@ async def main():
             assert await dlg.get_by_label("State", exact=True).input_value() == "29"
             assert await dlg.get_by_label("PAN", exact=True).input_value() == "AAGCB7383J"
             await dlg.locator(".dialog-foot .btn.primary").click()
-            await toast("Party FML saved")
+            await pg.locator("tr", has_text="FML").locator("td", has_text="29AAGCB7383J1Z4").wait_for()  # the table shows the saved GSTIN
             fml = next(p for p in get("/api/parties") if p["party_code"] == "FML")
             assert (fml["gstin"], fml["state_code"], fml["pan"], fml["bank_ifsc"]) == ("29AAGCB7383J1Z4", "29", "AAGCB7383J", "HDFC0001234"), fml
             ok("Party details: correcting the GSTIN replaces the state and PAN it had filled in; the bank details stay")
@@ -679,8 +679,12 @@ async def main():
                     assert await dlg.get_by_label("IFSC").get_attribute("readonly") is not None
                     await dlg.get_by_label("Payment days").fill("45")  # everything else is theirs to change
                     await dlg.locator(".dialog-foot .btn.primary").click()
-                    await toast("Party FML saved")
-                    assert next(p for p in get("/api/parties") if p["party_code"] == "FML")["bank_account_no"] == "50100123456789"
+                    for _ in range(100):  # wait until the save has happened (an earlier message with the same words may still be showing)
+                        fml = next(p for p in get("/api/parties") if p["party_code"] == "FML")
+                        if fml["payment_days"] == 45:
+                            break
+                        await asyncio.sleep(0.1)
+                    assert fml["payment_days"] == 45 and fml["bank_account_no"] == "50100123456789", fml
                 refused = [e for e in errors[before:] if "status of 403" in e]
                 assert not refused, (role, refused)
                 if role == "viewer":
