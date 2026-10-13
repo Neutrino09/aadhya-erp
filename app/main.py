@@ -70,7 +70,28 @@ async def lifespan(_app: FastAPI):
         seeded = seed.seed_if_empty()
         if seeded:
             log.info("Loaded starter data: %s", seeded)
+    _warn_about_clashing_columns()
     yield
+
+
+def _warn_about_clashing_columns() -> None:
+    """A custom column made before its name became a standard one (e.g. "State" on parties, 13 Oct 2026) still works but
+    shows twice and is not read by the imports. Say so at start, so it can be renamed under Settings → Columns."""
+    try:
+        from .models import CustomField
+        from .services.fields import ENTITIES, is_standard
+
+        db = database.write_session()
+        try:
+            clashing = [f"{ENTITIES.get(f.entity, f.entity)}: {f.label}" for f in db.query(CustomField).all()
+                        if f.entity in ENTITIES and is_standard(f.entity, f.label)]
+        finally:
+            db.close()
+        if clashing:
+            log.warning("These custom columns have the name of a standard column and show twice: %s. "
+                        "Rename them under Settings → Columns.", "; ".join(clashing))
+    except Exception:  # noqa: BLE001 - a warning must never stop the app from starting
+        log.debug("Couldn't check the custom column names", exc_info=True)
 
 
 # The API description lives under /api/ too, so it needs a login like everything else there.

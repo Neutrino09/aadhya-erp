@@ -6,6 +6,12 @@ What is checked here is only what a number or a code has to look like, never wha
 * PAN, IFSC, Udyam number, pincode, account number: their published formats;
 * the state is filled in from the GSTIN, and a GSTIN and a state that disagree are refused.
 Bank details can be changed by the owner only (routers/parties.py asks permissions).
+
+Known limits of the formats (reviewer, 13 Oct 2026): the GSTIN pattern expects ordinary taxpayers (a Z in the 14th place;
+TDS/TCS deductors, UIN and OIDAR numbers have other shapes and are not parties you invoice); state codes 25 and 28 (the old
+Daman and Diu, and Andhra Pradesh before the split) are not accepted unless Aadish says some of his parties have them;
+UDYAM numbers only, not the older "UAM" Udyog Aadhaar numbers; the state code 96 (foreign country, export customers) is not
+in the table because an export customer has no GSTIN and the state is optional.
 """
 from __future__ import annotations
 
@@ -90,10 +96,9 @@ def clean_details(data: Mapping[str, Any], current: Mapping[str, Any] | None = N
             if value in (None, ""):
                 out[field] = None
             else:
-                try:
-                    days = int(str(value).strip())
-                except ValueError:
-                    raise Invalid("Payment days must be a whole number of days") from None
+                if not re.fullmatch(r"-?[0-9]+", str(value).strip()):  # ASCII digits only: not "1_0", not Arabic-Indic digits
+                    raise Invalid("Payment days must be a whole number of days")
+                days = int(str(value).strip())
                 if not 0 <= days <= 365:
                     raise Invalid("Payment days must be from 0 to 365")
                 out[field] = days

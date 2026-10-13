@@ -203,8 +203,7 @@ def create_party(db: Session, data: dict[str, Any]) -> Party:
     db.add(party)
     try:
         db.flush()
-    except IntegrityError as exc:
-        db.rollback()
+    except IntegrityError as exc:  # two people saving the same Party Code or GSTIN at once; the caller undoes it
         raise Conflict("This Party Code or GSTIN is already used by another party") from exc
     return party
 
@@ -227,8 +226,7 @@ def update_party(db: Session, party: Party, data: dict[str, Any]) -> Party:
             setattr(party, field, value)
     try:
         db.flush()
-    except IntegrityError as exc:  # two people saving the same GSTIN at once
-        db.rollback()
+    except IntegrityError as exc:  # two people saving the same GSTIN at once; the caller undoes it
         raise Conflict("This GSTIN is already used by another party") from exc
     return party
 

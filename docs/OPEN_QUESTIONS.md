@@ -27,6 +27,7 @@ Ask these in plain words when the work reaches them. Never guess an answer. Move
 ## Party details (13 Oct 2026)
 - More fields wanted on a party besides GST, MSME, address, payment terms, bank details and type? (Aadish: "the things I mentioned so far", more later.)
 - Did "only the owner can edit details" mean bank details only (as built), or every party detail?
+- Do any customers or suppliers have a GSTIN starting with 25 or 28 (old registrations from before the Daman and Diu merger and the Andhra Pradesh / Telangana split)? They are refused today; accepting them is safe because of the checksum.
 
 ## From the first build (still open)
 - Four flagged rates and units: ABS10003 rate 3.07 (looks like kg), AM10303 rate 0, AP10003 Lens Cover unit, WF10001/WF10002 fabric unit.

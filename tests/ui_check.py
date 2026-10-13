@@ -267,6 +267,19 @@ async def main():
             await pg.locator("tr", has_text="FML").locator("td", has_text="27AAPFU0939F1ZV").wait_for()
             ok("Party details: a mistyped GSTIN is refused; the right one fills state and PAN; bank details and payment days saved")
 
+            # a corrected GSTIN replaces the state and PAN that the old one gave (no need to clear them by hand)
+            await pg.locator("tr", has_text="FML").get_by_title("Edit", exact=True).click()
+            await dialog_ready()
+            await dlg.get_by_label("GSTIN").fill("29AAGCB7383J1Z4")
+            await dlg.get_by_label("GSTIN").press("Tab")
+            assert await dlg.get_by_label("State", exact=True).input_value() == "29"
+            assert await dlg.get_by_label("PAN", exact=True).input_value() == "AAGCB7383J"
+            await dlg.locator(".dialog-foot .btn.primary").click()
+            await toast("Party FML saved")
+            fml = next(p for p in get("/api/parties") if p["party_code"] == "FML")
+            assert (fml["gstin"], fml["state_code"], fml["pan"], fml["bank_ifsc"]) == ("29AAGCB7383J1Z4", "29", "AAGCB7383J", "HDFC0001234"), fml
+            ok("Party details: correcting the GSTIN replaces the state and PAN it had filled in; the bank details stay")
+
             # ---- Inventory: import opening stock (title row above header)
             await goto("inventory")
             await pg.click("button:has-text('Import stock count')")

@@ -162,6 +162,12 @@ def write_xlsx(
             for r in range(2, ws.max_row + 1):
                 ws.cell(row=r, column=col).number_format = fmt
     ws.freeze_panes = "A2"
+    # openpyxl stores a string that starts with "=" as a FORMULA. A name, address or note typed into the app must stay
+    # text when the owner opens the file (it could be =HYPERLINK(...)), so every formula cell is written as text.
+    for row in ws.iter_rows():
+        for cell in row:
+            if cell.data_type == "f":
+                cell.data_type = "s"
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

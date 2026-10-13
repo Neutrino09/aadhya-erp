@@ -369,8 +369,7 @@ def test_payment_days_zero_is_kept_as_zero_not_empty(people):
     assert ws.cell(row=2, column=header.index("Payment Days") + 1).value == 0
 
 
-@pytest.mark.xfail(strict=True, reason="Minor: payment_days uses Python int(), so an import cell '1_0' becomes 10 and '٣٠' becomes 30")
-@pytest.mark.parametrize("bad", ["1_0", "٣٠"])
+@pytest.mark.parametrize("bad", ["1_0", "٣٠"])  # fixed 13 Oct 2026: ASCII digits only
 def test_payment_days_python_int_quirks_are_refused(bad):
     with pytest.raises(Exception):
         party_rules.clean_details({"payment_days": bad})

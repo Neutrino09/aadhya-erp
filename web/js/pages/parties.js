@@ -66,13 +66,20 @@ export async function openPartyForm(party = null) {
   });
   form.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save(); } });
   // A full GSTIN fills in the state and the PAN when they are empty (the server checks them again).
+  // Correcting a GSTIN replaces the state and PAN that the old one gave; ones typed by hand are left alone.
+  let previous = String(party?.gstin || '').toUpperCase();
   form.controls.gstin.input.addEventListener('change', () => {
     const g = String(form.get('gstin') || '').trim().toUpperCase();
     form.set('gstin', g);
     if (g.length === 15) {
-      if (!form.get('state_code') && (meta.states || []).some((x) => x.code === g.slice(0, 2))) form.set('state_code', g.slice(0, 2));
-      if (!form.get('pan')) form.set('pan', g.slice(2, 12));
+      const state = form.get('state_code');
+      const pan = form.get('pan');
+      if ((!state || (previous.length === 15 && state === previous.slice(0, 2))) && (meta.states || []).some((x) => x.code === g.slice(0, 2))) {
+        form.set('state_code', g.slice(0, 2));
+      }
+      if (!pan || (previous.length === 15 && pan === previous.slice(2, 12))) form.set('pan', g.slice(2, 12));
     }
+    previous = g;
   });
 
   async function save() {
@@ -182,7 +189,7 @@ export async function render(root) {
           openImportDialog({
             title: 'Import parties',
             endpoint: '/api/parties/import',
-            help: 'Rows are matched on Party Code. Needed columns: Party Code, Party Name, Party Type. Optional: Contact Person, Phone Number, Email, Status, GSTIN, PAN, State, MSME Category, Udyam Number, Address, City, Pincode, Payment Days, Payment Terms. Bank columns (Account Holder, Bank Name, Account Number, IFSC, Branch) are read only when the owner imports. Tip: Export gives you a file in the right format.',
+            help: 'Rows are matched on Party Code. Needed columns: Party Code, Party Name, Party Type. Optional: Contact Person, Phone Number, Email, Status, GSTIN, PAN, State, MSME Category, Udyam Number, Address, City, Pincode, Payment Days, Payment Terms. Bank columns (Account Holder, Bank Name, Account Number, IFSC, Branch) are read only when the owner imports; format the Account Number column as Text in Excel. Tip: Export gives you a file in the right format.',
             summary: (r) => `${r.created} new, ${r.updated} updated, ${r.unchanged} unchanged`,
             onDone: () => notifyChanged('party'),
           }),

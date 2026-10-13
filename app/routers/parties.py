@@ -171,6 +171,7 @@ async def import_parties(
     new_parties: list[str] = []
     changed_parties: list[dict] = []
     for row_no, rec in rows:
+        savepoint = db.begin_nested()  # a row that fails (even in the database, e.g. a GSTIN taken at the same moment) undoes only itself
         try:
             code = check_code(text(rec.get("party_code")), "Party Code")
             key = key_of(code)
@@ -194,7 +195,13 @@ async def import_parties(
             extra = {k[2:]: v for k, v in rec.items() if k.startswith("x:") and v not in (None, "")}
             existing = masters.find_party_by_code(db, code)
             for field in DETAIL_FIELDS:
-                value = text(rec.get(field))
+                raw = rec.get(field)
+                value = text(raw)
+                if field == "bank_account_no" and isinstance(raw, (int, float)) and not isinstance(raw, bool) \
+                        and (float(raw) != int(raw) or len(value) > 15):
+                    # Excel keeps only 15 digits of a number: a longer account number typed as a number has already lost its last digits
+                    raise Invalid("Account number looks like a number in Excel, which can change long numbers. "
+                                  "Format the Account Number column as Text and type it again")
                 if value:
                     data[field] = value
             if text(rec.get("state")) and not data.get("state_code"):
@@ -226,7 +233,10 @@ async def import_parties(
                                             "changed": _for_audit_diff(trail.changed(before, existing))})
                 else:
                     unchanged += 1
+            savepoint.commit()
         except AppError as exc:
+            if savepoint.is_active:
+                savepoint.rollback()
             errors.append({"row": row_no, "message": exc.message})
 
     if dry_run or errors:
