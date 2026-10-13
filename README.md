@@ -5,7 +5,7 @@ computer; everyone else opens it in a browser (laptop or phone) on the office ne
 The data is kept in **PostgreSQL**.
 
 Menu: **Home** (live dashboard) · **New** (Part Create, Party Create) ·
-**Inventory** (Inventory, Production Planning) · **Masters** (Part Master, Party Master, Bill of Material) ·
+**Module** (Inventory, Purchase: Part Master | Party Master | Bill of Material) · **Production Planning** ·
 **Sales** (sale entries).
 
 What it does:
@@ -146,7 +146,7 @@ Decisions you can change in the app:
   line total (kg × ₹485/kg), because they are ordered as 4.1 m pieces.
 - **Rows without a part number** got temporary codes starting with `TMP-` (11 parts, e.g.
   TMP-SEALANT, TMP-STAPLER-PIN). They are marked **Temporary code** in Part Master, Bill of Material and
-  Inventory. When a real number exists: **Masters → Part Master**, click the pencil on that part, change the
+  Inventory. When a real number exists: **Module → Purchase → Part Master**, click the pencil on that part, change the
   **Part No.**, Save. Stock, history and the item lines follow the new number. Tip: type `TMP-` in the
   Part Master search to list all of them. The End Cover Support Plate uses **ABS10007**.
 - **Finished goods** are valued at material cost (₹17,547.96) until a costing method is chosen.

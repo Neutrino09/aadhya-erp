@@ -244,6 +244,8 @@ class ProductionOrder(Base):
     status: Mapped[str] = mapped_column(String(12), nullable=False, default="Posted")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    # Who recorded it, by name as it was then (migration 0009; empty for runs recorded before)
+    recorded_by: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
     # Filled when the run was posted with "Record a set": which set and how many sets
     set_id: Mapped[Optional[int]] = mapped_column(ForeignKey("item_sets.id"), nullable=True, index=True)
     set_count: Mapped[Optional[Decimal]] = mapped_column(QTY, nullable=True)

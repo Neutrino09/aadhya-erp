@@ -1,4 +1,4 @@
-// Masters → Part Master, New → Part Create, and the part detail view.
+// Module → Purchase → Part Master, New → Part Create, and the part detail view.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
 import { store } from '../store.js';
@@ -187,7 +187,7 @@ export async function render(root) {
   let status = 'Active';
 
   const frame = pageFrame(root, {
-    crumbs: 'Masters',
+    crumbs: 'Purchase',
     title: 'Part Master',
     subtitle: 'Every part the company stocks: components, raw material, consumables and finished goods.',
     actions: [

@@ -1,4 +1,4 @@
-// Inventory → Inventory: stock on hand, stock in, adjustments, levels and the stock ledger.
+// Module → Inventory: stock on hand, stock in, adjustments, levels and the stock ledger.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
@@ -319,7 +319,7 @@ export async function render(root, params, query) {
   let tab = query.get('tab') || 'stock';
 
   const frame = pageFrame(root, {
-    crumbs: 'Inventory',
+    crumbs: 'Module',
     title: 'Inventory',
     subtitle: 'Stock on hand for every active part.',
     actions: [

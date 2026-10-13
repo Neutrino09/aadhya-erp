@@ -99,9 +99,13 @@ def check(set_id: int, body: SetCheckIn, db: Session = Depends(get_db)):
 
 
 @router.post("/{set_id}/record", status_code=201, dependencies=[Depends(PRODUCTION)])
-def record(set_id: int, body: SetRecordIn, audit: Audit = Depends(auditor), db: Session = Depends(get_write_db)):
+def record(
+    set_id: int, body: SetRecordIn, user: CurrentUser = Depends(current_user), audit: Audit = Depends(auditor),
+    db: Session = Depends(get_write_db),
+):
     doc_date = body.doc_date or today()
-    item_set, orders = sets.record(db, set_id=set_id, count=body.count, doc_date=doc_date, note=body.note)
+    item_set, orders = sets.record(db, set_id=set_id, count=body.count, doc_date=doc_date, note=body.note,
+                                   recorded_by=user.full_name)
     made = ", ".join(f"{o.number} {trail.qty(o.qty)} × {o.part.part_no}" for o in orders)
     audit.log(db, "production.set", f"Recorded {trail.qty(body.count)} × {item_set.code} for {trail.day(doc_date)}: {made}",
               entity_id=item_set.id, details={"set": item_set.code, "count": q4(body.count), "doc_date": doc_date,

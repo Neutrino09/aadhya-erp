@@ -1,4 +1,4 @@
-// Masters → Party Master and New → Party Create.
+// Module → Purchase → Party Master and New → Party Create.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
 import { store } from '../store.js';
@@ -178,7 +178,7 @@ export async function render(root) {
   let status = 'Active';
 
   const frame = pageFrame(root, {
-    crumbs: 'Masters',
+    crumbs: 'Purchase',
     title: 'Party Master',
     subtitle: 'Customers, suppliers and other business parties.',
     actions: [

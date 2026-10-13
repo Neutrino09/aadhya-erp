@@ -179,7 +179,9 @@ def requirements(db: Session, set_id: int, count) -> dict:
     }
 
 
-def record(db: Session, *, set_id: int, count, doc_date: date, note: str = "") -> tuple[ItemSet, list[ProductionOrder]]:
+def record(
+    db: Session, *, set_id: int, count, doc_date: date, note: str = "", recorded_by: str = ""
+) -> tuple[ItemSet, list[ProductionOrder]]:
     """Post production of every item in `count` sets. Checks the stock of all of them first: all or nothing."""
     item_set = load(db, set_id)
     if item_set.status != ACTIVE:
@@ -195,7 +197,8 @@ def record(db: Session, *, set_id: int, count, doc_date: date, note: str = "") -
     check_stock(db, all_movements)  # the whole set at once, before any production number is used
     note = note or ""
     orders = [
-        write_order(db, item, qty, rows, movements, doc_date=doc_date, note=note, set_id=item_set.id, set_count=count)
+        write_order(db, item, qty, rows, movements, doc_date=doc_date, note=note, set_id=item_set.id, set_count=count,
+                    recorded_by=recorded_by)
         for item, qty, rows, movements in plans
     ]
     return item_set, orders

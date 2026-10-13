@@ -1,6 +1,7 @@
-// Inventory → Production Planning: record a finished set (e.g. LH + RH) or a single item, check the components, confirm.
+// Production Planning (its own tab): record a finished set (e.g. LH + RH) or a single item, check the components, confirm.
 import { api, notifyChanged } from '../api.js';
 import { session } from '../session.js';
+import { store } from '../store.js';
 import { combobox } from '../ui/combobox.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
 import { button, emptyState, h, iconButton, statusChip, strip } from '../ui/dom.js';
@@ -117,6 +118,98 @@ function openSetForm(existing, items, onSaved) {
   }
 }
 
+// ---------- Print: the history of recorded production for a period of the user's choice ----------
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** The sheet that is printed: only this is shown on paper (css: @media print hides everything else). */
+function buildPrintSheet(rows, { company, from, to, printedBy }) {
+  const ordered = [...rows].sort((a, b) => a.doc_date.localeCompare(b.doc_date) || a.number.localeCompare(b.number));
+  const totals = new Map();
+  for (const r of ordered) {
+    const t = totals.get(r.item_code) || { name: r.item_name, unit: r.unit, qty: 0 };
+    t.qty += Number(r.qty);
+    totals.set(r.item_code, t);
+  }
+  const cell = (text, cls) => h('td', { class: cls || '', text });
+  return h('div', { class: 'print-sheet' },
+    h('h1', { text: `${company}: production history` }),
+    h('p', { class: 'print-meta', text: `Period: ${date(from)} to ${date(to)} · ${plural(ordered.length, 'entry', 'entries')} · printed ${dateTime(new Date().toISOString())} by ${printedBy}` }),
+    h('table', {},
+      h('thead', {}, h('tr', {}, ['Date', 'PRD No.', 'Item', 'Qty', 'From set', 'Recorded by', 'Note'].map((t, i) => h('th', { class: i === 3 ? 'num' : '', text: t })))),
+      h('tbody', {}, ordered.map((r) => h('tr', {},
+        cell(date(r.doc_date)), cell(r.number), cell(`${r.item_code} · ${r.item_name}`), cell(`${num(r.qty)} ${r.unit}`, 'num'),
+        cell(r.set_code ? `${r.set_code} × ${num(r.set_count)}` : '—'), cell(r.recorded_by || '—'), cell(r.note || ''))))),
+    h('h2', { text: 'Totals for the period' }),
+    h('table', { class: 'print-totals' },
+      h('thead', {}, h('tr', {}, [h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Quantity' })])),
+      h('tbody', {}, [...totals.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([code, t]) =>
+        h('tr', {}, cell(`${code} · ${t.name}`), cell(`${num(t.qty)} ${t.unit}`, 'num'))))));
+}
+
+async function openPrintDialog() {
+  const meta = await store.meta();
+  const now = new Date();
+  const fromEl = h('input', { class: 'input', type: 'date', value: isoDay(new Date(now.getFullYear(), now.getMonth(), 1)), 'aria-label': 'From' });
+  const toEl = h('input', { class: 'input', type: 'date', value: isoDay(now), 'aria-label': 'To' });
+  const info = h('div', { class: 'ink-2' });
+  const msg = h('div');
+  let rows = [];
+  let ticket = 0;
+  const printBtn = button('Print', { kind: 'primary', iconName: 'file', onClick: doPrint });
+
+  const presets = [
+    ['Today', () => [now, now]],
+    ['Last 7 days', () => [new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6), now]],
+    ['This month', () => [new Date(now.getFullYear(), now.getMonth(), 1), now]],
+    ['Last month', () => [new Date(now.getFullYear(), now.getMonth() - 1, 1), new Date(now.getFullYear(), now.getMonth(), 0)]],
+    ['All history', () => [new Date(2000, 0, 1), now]],
+  ];
+  const presetRow = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+    presets.map(([label, range]) => button(label, { kind: 'small', onClick: () => { const [a, b] = range(); fromEl.value = isoDay(a); toEl.value = isoDay(b); refresh(); } })));
+  fromEl.addEventListener('change', refresh);
+  toEl.addEventListener('change', refresh);
+
+  const field = (label, control) => h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), control);
+  const dlg = openDialog({
+    title: 'Print production history',
+    subtitle: 'Choose the period: it prints every recorded set and single run in it',
+    body: h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } }, msg,
+      h('div', { class: 'form-grid' }, field('From', fromEl), field('To', toEl)), presetRow, info),
+    actions: [button('Cancel', { onClick: () => dlg.close() }), printBtn],
+  });
+
+  async function refresh() {
+    msg.replaceChildren();
+    const from = fromEl.value;
+    const to = toEl.value;
+    printBtn.disabled = true;
+    if (!from || !to) { info.textContent = 'Choose both dates.'; return; }
+    if (from > to) { info.textContent = ''; msg.replaceChildren(strip('error', 'The “from” date is after the “to” date.')); return; }
+    const mine = ++ticket;
+    info.textContent = 'Looking up…';
+    try {
+      const found = await api.get(`/api/production?date_from=${from}&date_to=${to}&limit=5000`);
+      if (mine !== ticket) return;  // a newer choice is already on its way
+      rows = found;
+      if (!rows.length) { info.textContent = 'Nothing was recorded in this period.'; return; }
+      info.textContent = `${plural(rows.length, 'entry', 'entries')} from ${date(from)} to ${date(to)}.`
+        + (rows.length >= 5000 ? ' Only the newest 5,000 are included: choose a shorter period to get them all.' : '');
+      printBtn.disabled = false;
+    } catch (err) {
+      if (mine === ticket) { info.textContent = ''; msg.replaceChildren(strip('error', err.message)); }
+    }
+  }
+
+  function doPrint() {
+    document.querySelectorAll('.print-sheet').forEach((el) => el.remove());
+    const sheet = buildPrintSheet(rows, { company: meta.company, from: fromEl.value, to: toEl.value, printedBy: session.user()?.full_name || '' });
+    document.body.append(sheet);
+    window.addEventListener('afterprint', () => sheet.remove(), { once: true });
+    window.print();
+  }
+  refresh();
+}
+
 export async function openSetsDialog() {
   const [sets, allItems] = await Promise.all([api.get('/api/sets'), api.get('/api/items')]);
   const list = dataTable({
@@ -181,12 +274,14 @@ export async function render(root) {
   const canManageSets = session.is('owner', 'accounts');
 
   const frame = pageFrame(root, {
-    crumbs: 'Inventory',
     title: 'Production Planning',
     subtitle: canRecord
       ? 'Record what was built, check the components, then confirm to update stock.'
       : 'What was produced, and from which components.',
-    actions: canManageSets ? [button('Sets', { iconName: 'layers', onClick: () => openSetsDialog() })] : [],
+    actions: [
+      button('Print', { iconName: 'file', onClick: () => openPrintDialog() }),
+      canManageSets ? button('Sets', { iconName: 'layers', onClick: () => openSetsDialog() }) : null,
+    ].filter(Boolean),
   });
 
   const setBox = combobox({ placeholder: 'Search set', onChange: () => runCheck() });

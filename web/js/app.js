@@ -1,4 +1,4 @@
-// App shell: login, top menu (Home | New | Inventory | Masters | Sales), user menu and hash router.
+// App shell: login, top menu (Home | New | Module | Production Planning | Sales), user menu and hash router.
 import { api } from './api.js';
 import { session } from './session.js';
 import { store } from './store.js';
@@ -16,11 +16,11 @@ const MONEY = ['owner', 'accounts'];
 
 const ROUTES = {
   home: { load: () => import('./pages/home.js'), menu: 'home', title: 'Home', roles: ALL },
-  parts: { load: () => import('./pages/parts.js'), menu: 'masters', title: 'Part Master', roles: ALL },
-  parties: { load: () => import('./pages/parties.js'), menu: 'masters', title: 'Party Master', roles: MONEY },
-  items: { load: () => import('./pages/items.js'), menu: 'masters', title: 'Bill of Material', roles: MONEY },
-  inventory: { load: () => import('./pages/inventory.js'), menu: 'inventory', title: 'Inventory', roles: ALL },
-  production: { load: () => import('./pages/production.js'), menu: 'inventory', title: 'Production Planning', roles: ['owner', 'accounts', 'floor'] },
+  parts: { load: () => import('./pages/parts.js'), menu: 'module', section: 'purchase', title: 'Part Master', roles: ALL },
+  parties: { load: () => import('./pages/parties.js'), menu: 'module', section: 'purchase', title: 'Party Master', roles: MONEY },
+  items: { load: () => import('./pages/items.js'), menu: 'module', section: 'purchase', title: 'Bill of Material', roles: MONEY },
+  inventory: { load: () => import('./pages/inventory.js'), menu: 'module', title: 'Inventory', roles: ALL },
+  production: { load: () => import('./pages/production.js'), menu: 'production', title: 'Production Planning', roles: ['owner', 'accounts', 'floor'] },
   sales: { load: () => import('./pages/sales.js'), menu: 'sales', title: 'Sales', roles: MONEY },
   users: { load: () => import('./pages/users.js'), menu: '', title: 'Users', roles: ['owner'] },
   audit: { load: () => import('./pages/audit.js'), menu: '', title: 'Audit trail', roles: ['owner'] },
@@ -38,28 +38,20 @@ const MENU = [
     ],
   },
   {
-    key: 'inventory',
-    label: 'Inventory',
-    icon: 'stock',
-    items: [
-      { label: 'Inventory', text: 'Stock on hand, Stock In, adjustments', icon: 'stock', href: '#/inventory', roles: ROUTES.inventory.roles },
-      { label: 'Production Planning', text: 'Check components and post production', icon: 'factory', href: '#/production', roles: ROUTES.production.roles },
-    ],
-  },
-  {
-    key: 'masters',
-    label: 'Masters',
+    key: 'module',
+    label: 'Module',
     icon: 'layers',
     items: [
-      { label: 'Part Master', text: 'All parts: search, edit, import, export', icon: 'part', href: '#/parts', roles: ROUTES.parts.roles },
-      { label: 'Party Master', text: 'Customers, suppliers and other parties', icon: 'party', href: '#/parties', roles: ROUTES.parties.roles },
-      { label: 'Bill of Material', text: 'Products (T2, T3, URBANIA) and the parts in each, with cost', icon: 'layers', href: '#/items', roles: ROUTES.items.roles },
+      { label: 'Inventory', text: 'Stock on hand, Stock In, adjustments', icon: 'stock', href: '#/inventory', roles: ROUTES.inventory.roles },
+      { label: 'Purchase', text: 'Part Master, Party Master and Bill of Material', icon: 'cart', href: '#/parts', roles: ROUTES.parts.roles },
     ],
   },
+  { key: 'production', label: 'Production Planning', icon: 'factory', href: '#/production', roles: ROUTES.production.roles },
   { key: 'sales', label: 'Sales', icon: 'cart', href: '#/sales', roles: ROUTES.sales.roles },
 ];
 
 const view = document.getElementById('view');
+const sectionBar = document.getElementById('section-bar');
 const menuEl = document.getElementById('menu');
 const buttons = {};
 let openKey = null;
@@ -206,6 +198,17 @@ async function logOut() {
   location.replace(location.pathname);  // back to the login screen, nothing of this session left in memory
 }
 
+// ---------- Purchase section: Part Master, Party Master and Bill of Material share one tab bar above the page ----------
+const PURCHASE_TABS = ['parts', 'parties', 'items'];
+function purchaseTabs(current) {
+  const role = session.user()?.role;
+  const tabs = PURCHASE_TABS.filter((r) => ROUTES[r].roles.includes(role));
+  if (tabs.length < 2) return null;  // Floor and Viewer have Part Master only: nothing to switch between
+  return h('nav', { class: 'section-tabs', 'aria-label': 'Purchase' },
+    h('span', { class: 'section-name', text: 'Purchase' }),
+    ...tabs.map((r) => h('a', { class: 'section-tab', href: `#/${r}`, 'aria-current': r === current ? 'page' : 'false', text: ROUTES[r].title })));
+}
+
 // ---------- router ----------
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -230,6 +233,8 @@ async function route() {
   }
   closeMenus();
   setActive(def.menu);
+  const tabs = def.section === 'purchase' ? purchaseTabs(name) : null;  // set before the page loads: no flicker between tabs
+  sectionBar.replaceChildren(...(tabs ? [tabs] : []));
   document.title = `${def.title} · Aadhya ERP`;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const seq = ++renderSeq;
@@ -240,6 +245,7 @@ async function route() {
     const result = await mod.render(view, { id }, query);
     if (seq !== renderSeq) { if (typeof result === 'function') result(); return; }
     cleanup = typeof result === 'function' ? result : null;
+
   } catch (err) {
     if (seq !== renderSeq) return;
     console.error(err);

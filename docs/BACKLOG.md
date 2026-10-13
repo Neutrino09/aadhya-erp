@@ -19,5 +19,6 @@ for now (Aadish, 13 Oct 2026); the accountant's answers are still wanted (docs/O
 
 ## Status
 1. Party details: built, tested and reviewed on 13 Oct 2026 (see CURRENT_STATE.md). Waiting for Aadish's go to put it online.
-2. Menu split and Bill of Material: built 13 Oct 2026 (see CURRENT_STATE.md), in review.
-3. to 5.: not started. Suggested order: the production print, then Purchase, then HR.
+2. Menu (Module / Production Planning tabs) and Bill of Material: built 13 Oct 2026 (see CURRENT_STATE.md).
+3. Production print: built 13 Oct 2026, in test and review.
+4. and 5.: not started. Suggested order: HR first version, then Purchase screens.

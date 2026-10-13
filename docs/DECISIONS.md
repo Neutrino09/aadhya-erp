@@ -155,3 +155,7 @@ Newest at the bottom. Add a line whenever Aadish decides something.
 - The old Module menu is split as Aadish agreed ("separating purchase from inventory"): Inventory (Inventory, Production Planning) and Masters (Part Master, Party Master, Bill of Material). The Purchase and HR menus are added together with their first real screen, not before: an empty menu entry would be a placeholder.
 - Only names and layout changed; routes and API addresses stay (#/items, /api/items), so no link, bookmark or test breaks, and nobody gets or loses access to anything.
 
+
+## 13 Oct 2026 (menu redo and production print; asked for by Aadish)
+- The Inventory/Masters split above is replaced by what Aadish described: Home | New | Module (Inventory, Purchase) | Production Planning | Sales. Purchase = Part Master, Party Master, Bill of Material, shown as a tab bar. HR is added to Module with its first real screen. Routes and API addresses unchanged.
+- Print in Production Planning: the user picks the period. Columns (date, PRD no., item, qty, from set, recorded by, note, totals per item) are my assumption, not yet confirmed by Aadish. The recorder's name is stored on the run at the time (migration 0009), so renaming a user later does not change old prints.

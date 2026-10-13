@@ -554,6 +554,14 @@ table.data .cell-sub.temp-note { color: var(--accent-hover); font-weight: 600; }
 .strip.info { background: var(--accent-soft); border-color: var(--info-line); color: var(--info-ink); }
 .strip ul { margin: 6px 0 0; padding-left: 18px; }
 
+/* ---------- Section tabs (Purchase: Part Master | Party Master | Bill of Material) ---------- */
+.section-tabs { display: flex; align-items: center; gap: 4px; padding: 0 28px; background: var(--surface-2); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.section-name { margin-right: 10px; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.section-tab { flex: none; white-space: nowrap; padding: 9px 12px 8px; font-weight: 600; color: var(--ink-2); text-decoration: none; border-bottom: 3px solid transparent; }
+.section-tab:hover { color: var(--ink); }
+.section-tab[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+@media (max-width: 640px) { .section-tabs { padding: 0 12px; } }
+
 /* ---------- Tabs ---------- */
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 0 18px; overflow-x: auto; scrollbar-width: thin; }
 .tab { flex: none; white-space: nowrap; border: 0; background: none; padding: 11px 12px 9px; font-weight: 600; color: var(--ink-2); cursor: pointer; border-bottom: 3px solid transparent; }
@@ -918,8 +926,23 @@ table.data.dense th { padding: 9px 10px; }
 }
 
 /* Paper: always the bright colours (js/theme.js switches for printing), without the top bar or notes */
+.print-sheet { display: none; }
 @media print {
+  @page { size: A4; margin: 12mm; }
+  body > *:not(.print-sheet) { display: none !important; }  /* a printout is only the sheet built for it */
   .shell, .toasts, body::before { display: none !important; }
   .card, .kpi { box-shadow: none !important; }
+  html, body { background: #fff !important; }
+  .print-sheet { display: block; color: #000; background: #fff; font: 11px/1.4 var(--font); }
+  .print-sheet h1 { margin: 0 0 2px; font-size: 18px; }
+  .print-sheet h2 { margin: 18px 0 6px; font-size: 13px; }
+  .print-meta { margin: 0 0 10px; color: #333; }
+  .print-sheet table { width: 100%; border-collapse: collapse; }
+  .print-sheet thead { display: table-header-group; }
+  .print-sheet th, .print-sheet td { padding: 3px 6px; border: 1px solid #999; text-align: left; vertical-align: top; }
+  .print-sheet th { background: #eee; }
+  .print-sheet td.num, .print-sheet th.num { text-align: right; white-space: nowrap; }
+  .print-sheet tr { break-inside: avoid; }
+  .print-totals { width: auto !important; min-width: 320px; }
 }
 

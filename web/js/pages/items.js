@@ -1,4 +1,4 @@
-// Masters → Bill of Material (once Item Master Data): products (T2, T3, URBANIA; each is a Set in the database) and, for the
+// Module → Purchase → Bill of Material (once Item Master Data): products (T2, T3, URBANIA; each is a Set in the database) and, for the
 // selected product, the component lists of its items (LH, RH) in tabs
 // (Sr. No. | Part No. | Component Name | Material | Qty | Unit | Rate/nos | Cost | Remark).
 import { api, notifyChanged } from '../api.js';
@@ -205,7 +205,7 @@ export async function render(root, params, query) {
   const selectedId = params.id ? Number(params.id) : null;
 
   const frame = pageFrame(root, {
-    crumbs: 'Masters',
+    crumbs: 'Purchase',
     title: 'Bill of Material',
     subtitle: 'Products and the parts that go into each, in the same layout as the cost break-up sheet.',
     actions: [

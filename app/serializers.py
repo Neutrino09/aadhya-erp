@@ -192,6 +192,7 @@ def production_out(order: ProductionOrder, *, with_lines: bool = False) -> dict[
         "qty": f4(order.qty),
         "status": order.status,
         "note": order.note,
+        "recorded_by": order.recorded_by or "",
         "component_count": len(order.lines),
         "created_at": _ts(order.created_at),
         "set_id": order.set_id,

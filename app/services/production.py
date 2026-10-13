@@ -113,7 +113,9 @@ def movements_for(db: Session, item: Item, qty: Decimal) -> tuple[list[dict], li
     return rows, movements
 
 
-def post_production(db: Session, *, item_id: int, qty, doc_date: date, note: str = "") -> ProductionOrder:
+def post_production(
+    db: Session, *, item_id: int, qty, doc_date: date, note: str = "", recorded_by: str = ""
+) -> ProductionOrder:
     item = get_item(db, item_id)
     check_producible(item)
     qty = q4(qty)
@@ -121,18 +123,18 @@ def post_production(db: Session, *, item_id: int, qty, doc_date: date, note: str
         raise Invalid("Production quantity must be greater than 0")
     rows, movements = movements_for(db, item, qty)
     check_stock(db, movements)  # refuse before a production number is used
-    return write_order(db, item, qty, rows, movements, doc_date=doc_date, note=note)
+    return write_order(db, item, qty, rows, movements, doc_date=doc_date, note=note, recorded_by=recorded_by)
 
 
 def write_order(
     db: Session, item: Item, qty: Decimal, rows: list[dict], movements: list[Movement], *,
-    doc_date: date, note: str = "", set_id: int | None = None, set_count: Decimal | None = None,
+    doc_date: date, note: str = "", set_id: int | None = None, set_count: Decimal | None = None, recorded_by: str = "",
 ) -> ProductionOrder:
     """Create the production document and post its stock movements (stock was checked by the caller)."""
     order = ProductionOrder(
         doc_no=numbering.next_number(db, numbering.PRODUCTION),
         doc_date=doc_date, item_id=item.id, part_id=item.part_id, qty=qty, note=note or "",
-        set_id=set_id, set_count=set_count,
+        set_id=set_id, set_count=set_count, recorded_by=(recorded_by or "")[:120],
     )
     db.add(order)
     db.flush()

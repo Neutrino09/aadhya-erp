@@ -476,14 +476,21 @@ async def main():
             post(f"/api/sets/{spare['id']}/status", {"status": "Inactive"})  # out of the way of the production steps below
             ok("Bill of Material: a second product that shares the LH item opens as itself, not as T2-SET")
             menu_names = await pg.locator("#menu > li > .menu-btn").all_inner_texts()
-            assert [m.strip() for m in menu_names] == ["Home", "New", "Inventory", "Masters", "Sales"], menu_names
-            await pg.click("button.menu-btn:has-text('Masters')")
-            assert [t.strip() for t in await pg.locator(".dropdown:visible .dropdown-item strong").all_inner_texts()] == ["Part Master", "Party Master", "Bill of Material"]
-            await pg.keyboard.press("Escape")
-            await pg.click("button.menu-btn:has-text('Inventory')")
-            assert [t.strip() for t in await pg.locator(".dropdown:visible .dropdown-item strong").all_inner_texts()] == ["Inventory", "Production Planning"]
-            await pg.keyboard.press("Escape")
-            ok("Menu: Home, New, Inventory (Inventory, Production Planning), Masters (Part Master, Party Master, Bill of Material), Sales")
+            assert [m.strip() for m in menu_names] == ["Home", "New", "Module", "Production Planning", "Sales"], menu_names
+            await pg.click("button.menu-btn:has-text('Module')")
+            assert [t.strip() for t in await pg.locator(".dropdown:visible .dropdown-item strong").all_inner_texts()] == ["Inventory", "Purchase"]
+            await pg.locator(".dropdown:visible .dropdown-item", has_text="Purchase").click()
+            await pg.locator(".page-title", has_text="Part Master").wait_for()
+            tabs = pg.locator(".section-tabs .section-tab")
+            assert [t.strip() for t in await tabs.all_inner_texts()] == ["Part Master", "Party Master", "Bill of Material"]
+            assert await pg.locator(".section-tab[aria-current=page]", has_text="Part Master").count() == 1
+            await tabs.nth(2).click()
+            await pg.locator(".page-title", has_text="Bill of Material").wait_for()
+            assert await pg.locator(".section-tab[aria-current=page]", has_text="Bill of Material").count() == 1
+            assert await pg.locator("button.menu-btn.active", has_text="Module").count() == 1
+            await goto("production")
+            assert await pg.locator("a.menu-btn.active", has_text="Production Planning").count() == 1  # its own tab
+            ok("Menu: Home, New, Module (Inventory, Purchase), Production Planning, Sales; Purchase has Part Master | Party Master | Bill of Material tabs")
 
             # ---- Record a set, for real: receive two hatracks' worth, record 1 × T2-SET from the screen
             for ln in lines:
@@ -504,6 +511,33 @@ async def main():
             await pg.locator("td", has_text="1 × T2-SET").first.wait_for()
             assert await pg.locator("td", has_text="1 × T2-SET").count() == 2
             ok("Record a set: 1 × T2-SET posted PRD-000002 (LH) + PRD-000003 (RH); stock and history updated")
+
+            # ---- Print: the history of recorded production for a chosen period
+            await goto("production")
+            await pg.click(".page-actions button:has-text('Print')")
+            await dialog_ready()
+            await dlg.locator(".ink-2", has_text="entries").wait_for()
+            assert "entries" in await dlg.locator(".ink-2").inner_text()
+            await dlg.locator("button:has-text('Last month')").click()
+            await dlg.locator(".ink-2", has_text="Nothing was recorded in this period").wait_for()
+            assert await dlg.locator(".dialog-foot button:has-text('Print')").is_disabled()
+            await dlg.locator("button:has-text('This month')").click()
+            await dlg.locator(".ink-2", has_text="entries").wait_for()
+            # a headless browser prints (and says "afterprint") at once: record the call instead, so the sheet can be looked at
+            await pg.evaluate("() => { window.__printed = 0; window.print = () => { window.__printed += 1; }; }")
+            await dlg.locator(".dialog-foot button:has-text('Print')").click()
+            await pg.locator(".print-sheet").wait_for(state="attached")
+            assert await pg.evaluate("() => window.__printed") == 1  # the browser's print was asked for, once
+            await pg.emulate_media(media="print")
+            assert await pg.locator("#view").is_hidden() and await pg.locator(".print-sheet").is_visible()
+            sheet_text = await pg.locator(".print-sheet").inner_text()
+            for must in ("production history", "PRD-000002", "AS-60110", "Test Owner", "Totals for the period"):
+                assert must in sheet_text, (must, sheet_text[:400])
+            await pg.emulate_media(media="screen")
+            await pg.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+            assert await pg.locator(".print-sheet").count() == 0
+            await pg.keyboard.press("Escape")
+            ok("Print: the period can be chosen (last month is empty), and the printed sheet shows the runs with who recorded them and totals")
 
             # ---- Sets dialog: create a set, see it offered, delete it
             await pg.click(".page-actions button:has-text('Sets')")
